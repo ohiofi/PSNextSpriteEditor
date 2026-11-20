@@ -45,9 +45,15 @@ let state = {
 let isMouseDown = false;
 let lastPoint = null;
 let draggedItem = null; // { rowIndex, frameIndex }
-
 let editorCanvas, editorCtx;
 let previewCanvas, previewCtx;
+/* Selection Tool State */
+let selection = null; // { x, y, w, h, pixels: [], lifted: boolean }
+let isSelecting = false;
+let isMovingSelection = false;
+let selectStart = null;
+let dragOffset = { x: 0, y: 0 };
+let selectionAnimFrame = null;
 
 /* Initialize Application */
 window.addEventListener('DOMContentLoaded', () => {
@@ -106,8 +112,19 @@ function initAnimState(w, h) {
     renderAll();
 }
 
+function isPointInSelection(x, y) {
+    if (!selection) return false;
+    return (
+        x >= selection.x &&
+        x < selection.x + selection.w &&
+        y >= selection.y &&
+        y < selection.y + selection.h
+    );
+}
+
 /* Set Animation Type (Stationary, Projectile, Enemy) */
 function setAnimType(type) {
+    if (selection) commitSelection();
     if (state.animType === type && state.rows.length > 0) {
         updateTypeRadioUI();
         return;
@@ -224,6 +241,7 @@ function updateAnimName(val) {
 
 /* Row Management */
 function addRow(name, frames) {
+    if (selection) commitSelection();
     pushUndoState();
     const rowIdx = state.rows.length;
     const defaultName = name || `${state.animName}_Row${rowIdx + 1}`;
@@ -245,6 +263,7 @@ function addRow(name, frames) {
 }
 
 function deleteRow(rowIndex, e) {
+    if (selection) commitSelection();
     if (e) e.stopPropagation();
     if (state.rows.length <= 1) {
         showToast('Animation must have at least 1 row!');
@@ -277,6 +296,7 @@ function renameRow(rowIndex, newName) {
 
 /* Frame Management within Rows */
 function addBlankFrame(rIdx) {
+    if (selection) commitSelection();
     const targetRowIdx = (typeof rIdx === 'number') ? rIdx : state.activeRowIndex;
     if (!state.rows[targetRowIdx]) return;
 
@@ -293,6 +313,7 @@ function addBlankFrame(rIdx) {
 }
 
 function duplicateFrame(rIdx, fIdx) {
+    if (selection) commitSelection();
     const targetRowIdx = (typeof rIdx === 'number') ? rIdx : state.activeRowIndex;
     const targetFrameIdx = (typeof fIdx === 'number') ? fIdx : state.activeFrameIndex;
     const targetRow = state.rows[targetRowIdx];
@@ -312,6 +333,7 @@ function duplicateFrame(rIdx, fIdx) {
 }
 
 function deleteFrame(rIdx, fIdx, e) {
+    if (selection) commitSelection();
     if (e) e.stopPropagation();
     const targetRow = state.rows[rIdx];
     if (!targetRow) return;
@@ -335,6 +357,7 @@ function deleteFrame(rIdx, fIdx, e) {
 }
 
 function moveFrame(rIdx, fIdx, direction, e) {
+    if (selection) commitSelection();
     if (e) e.stopPropagation();
     const targetRow = state.rows[rIdx];
     if (!targetRow) return;
@@ -356,6 +379,7 @@ function moveFrame(rIdx, fIdx, direction, e) {
 }
 
 function selectRowAndFrame(rIdx, fIdx) {
+    if (selection) commitSelection();
   state.activeRowIndex = rIdx;
   state.activeFrameIndex = fIdx;
   state.previewRowIndex = rIdx; // Follow currently selected row
@@ -383,6 +407,7 @@ function handleDragLeaveFrame(e, el) {
 }
 
 function handleDropOnFrame(e, targetRIdx, targetFIdx) {
+    if (selection) commitSelection();
     e.preventDefault();
     e.stopPropagation();
 
@@ -426,6 +451,7 @@ function handleDragLeaveRow(e, rowCard) {
 }
 
 function handleDropOnRow(e, targetRIdx) {
+    if (selection) commitSelection();
     e.preventDefault();
     if (!draggedItem) return;
 
@@ -547,6 +573,9 @@ function renderFramesGridUI() {
       if (!state.openRows.includes(rIdx)) {
         state.openRows.push(rIdx);
       }
+      if (selection && state.activeRowIndex !== rIdx) {
+        commitSelection();
+      }
       state.activeRowIndex = rIdx;
       const targetRow = state.rows[rIdx];
       if (targetRow) {
@@ -587,7 +616,8 @@ function renderFramesGridUI() {
       thumbCanvas.width = 44;
       thumbCanvas.height = 44;
       thumbCanvas.className = 'bg-checkerboard mx-auto mb-1 border border-secondary';
-      drawPixelsToCanvas(thumbCanvas, framePixels, state.width, state.height);
+      const thumbPixels = isFrameActive ? getCompositePixels() : framePixels;
+      drawPixelsToCanvas(thumbCanvas, thumbPixels, state.width, state.height);
       frameCard.appendChild(thumbCanvas);
 
       // Frame Label
@@ -689,9 +719,9 @@ function renderEditorCanvas() {
     editorCanvas.height = state.height * cellSize;
     editorCtx.clearRect(0, 0, editorCanvas.width, editorCanvas.height);
 
-    const activeRow = state.rows[state.activeRowIndex];
-    const activePixels = activeRow ? (activeRow.frames[state.activeFrameIndex] || []) : [];
+    const activePixels = getActiveFramePixels();
 
+    // 1. Draw Base Frame Pixels
     for (let y = 0; y < state.height; y++) {
         for (let x = 0; x < state.width; x++) {
             const colorIdx = activePixels[x + y * state.width];
@@ -702,7 +732,23 @@ function renderEditorCanvas() {
         }
     }
 
-    // Draw Grid Overlay
+    // 2. Draw Floating Selection Pixels (if lifted)
+    if (selection && selection.lifted) {
+        for (let dy = 0; dy < selection.h; dy++) {
+            for (let dx = 0; dx < selection.w; dx++) {
+                const colorIdx = selection.pixels[dx + dy * selection.w];
+                const tx = selection.x + dx;
+                const ty = selection.y + dy;
+                if (colorIdx >= 0 && colorIdx < state.palette.length &&
+                    tx >= 0 && tx < state.width && ty >= 0 && ty < state.height) {
+                    editorCtx.fillStyle = state.palette[colorIdx];
+                    editorCtx.fillRect(tx * cellSize, ty * cellSize, cellSize, cellSize);
+                }
+            }
+        }
+    }
+
+    // 3. Draw Grid Overlay
     const showGrid = document.getElementById('toggleGridLines')?.checked ?? true;
     if (showGrid && cellSize >= 4) {
         editorCtx.strokeStyle = 'rgba(128, 128, 128, 0.4)';
@@ -728,6 +774,59 @@ function renderEditorCanvas() {
         editorCtx.lineTo(editorCanvas.width - 0.5, editorCanvas.height - 0.5);
         editorCtx.stroke();
     }
+
+    // 4. Draw Selection Marquee & Pulsing Glow
+    if (selection) {
+        const sx = selection.x * cellSize;
+        const sy = selection.y * cellSize;
+        const sw = selection.w * cellSize;
+        const sh = selection.h * cellSize;
+
+        const pulse = isSelecting ? 0.5 : (Math.sin(performance.now() / 180) * 0.5 + 0.5);
+
+        editorCtx.save();
+
+        if (!isSelecting) {
+            let hasColoredPixel = false;
+            for (let dy = 0; dy < selection.h; dy++) {
+                for (let dx = 0; dx < selection.w; dx++) {
+                    const tx = selection.x + dx;
+                    const ty = selection.y + dy;
+                    if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) continue;
+
+                    const val = selection.lifted
+                        ? selection.pixels[dx + dy * selection.w]
+                        : activePixels[tx + ty * state.width];
+
+                    if (val >= 0) {
+                        hasColoredPixel = true;
+                        editorCtx.fillStyle = `rgba(255, 255, 255, ${0.12 + 0.32 * pulse})`;
+                        editorCtx.fillRect(tx * cellSize, ty * cellSize, cellSize, cellSize);
+                    }
+                }
+            }
+
+            if (!hasColoredPixel) {
+                editorCtx.fillStyle = `rgba(13, 202, 240, ${0.1 + 0.2 * pulse})`;
+                editorCtx.fillRect(sx, sy, sw, sh);
+            }
+
+            editorCtx.shadowColor = `rgba(13, 202, 240, ${0.55 + 0.45 * pulse})`;
+            editorCtx.shadowBlur = 6 + 10 * pulse;
+        }
+
+        editorCtx.lineWidth = 2;
+        editorCtx.setLineDash([5, 4]);
+        editorCtx.lineDashOffset = isSelecting ? 0 : -(performance.now() / 50) % 9;
+        editorCtx.strokeStyle = '#ffffff';
+        editorCtx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
+
+        editorCtx.lineDashOffset = isSelecting ? 4.5 : (-(performance.now() / 50) + 4.5) % 9;
+        editorCtx.strokeStyle = '#0dcaf0';
+        editorCtx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
+
+        editorCtx.restore();
+    }
 }
 
 /* Live Animation Playback Engine */
@@ -739,6 +838,19 @@ function startPlayback() {
             renderPreviewCanvas();
         }
     }, Math.max(20, state.animInterval * 1000));
+}
+
+function startSelectionPulse() {
+    if (selectionAnimFrame) return;
+    const loop = () => {
+        if (!selection) {
+            selectionAnimFrame = null;
+            return;
+        }
+        renderEditorCanvas();
+        selectionAnimFrame = requestAnimationFrame(loop);
+    };
+    selectionAnimFrame = requestAnimationFrame(loop);
 }
 
 function stepNextRow() {
@@ -753,6 +865,13 @@ function stepNextRow() {
   state.playbackFrameIndex = 0; // Reset frame cycle index for smooth start
   
   renderPreviewCanvas();
+}
+
+function stopSelectionPulse() {
+    if (selectionAnimFrame) {
+        cancelAnimationFrame(selectionAnimFrame);
+        selectionAnimFrame = null;
+    }
 }
 
 function togglePlayPause() {
@@ -779,42 +898,43 @@ function updateAnimInterval(val) {
 }
 
 function renderPreviewCanvas() {
-  const scale = state.previewScale;
-  const isWallpaper = state.isWallpaper;
-  const tilesX = isWallpaper ? 3 : 1;
-  const tilesY = isWallpaper ? 3 : 1;
+    const scale = state.previewScale;
+    const isWallpaper = state.isWallpaper;
+    const tilesX = isWallpaper ? 3 : 1;
+    const tilesY = isWallpaper ? 3 : 1;
 
-  previewCanvas.width = state.width * scale * tilesX;
-  previewCanvas.height = state.height * scale * tilesY;
-  previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+    previewCanvas.width = state.width * scale * tilesX;
+    previewCanvas.height = state.height * scale * tilesY;
+    previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
 
-  // Determine row to render: user cycled previewRowIndex or default activeRowIndex
-  let rowIdx = (state.previewRowIndex !== undefined && state.previewRowIndex < state.rows.length)
-    ? state.previewRowIndex
-    : state.activeRowIndex;
+    let rowIdx = (state.previewRowIndex !== undefined && state.previewRowIndex < state.rows.length)
+        ? state.previewRowIndex
+        : state.activeRowIndex;
 
-  const targetRow = state.rows[rowIdx] || state.rows[0];
-  if (!targetRow || !targetRow.frames || targetRow.frames.length === 0) return;
+    const targetRow = state.rows[rowIdx] || state.rows[0];
+    if (!targetRow || !targetRow.frames || targetRow.frames.length === 0) return;
 
-  const frameIdx = state.playbackFrameIndex % targetRow.frames.length;
-  const currentFramePixels = targetRow.frames[frameIdx] || targetRow.frames[0];
+    const frameIdx = state.playbackFrameIndex % targetRow.frames.length;
+    const currentFramePixels = (rowIdx === state.activeRowIndex && frameIdx === state.activeFrameIndex)
+        ? getCompositePixels()
+        : (targetRow.frames[frameIdx] || targetRow.frames[0]);
 
-  for (let ty = 0; ty < tilesY; ty++) {
-    for (let tx = 0; tx < tilesX; tx++) {
-      const offsetX = tx * state.width * scale;
-      const offsetY = ty * state.height * scale;
+    for (let ty = 0; ty < tilesY; ty++) {
+        for (let tx = 0; tx < tilesX; tx++) {
+            const offsetX = tx * state.width * scale;
+            const offsetY = ty * state.height * scale;
 
-      for (let y = 0; y < state.height; y++) {
-        for (let x = 0; x < state.width; x++) {
-          const colorIdx = currentFramePixels[x + y * state.width];
-          if (colorIdx >= 0 && colorIdx < state.palette.length) {
-            previewCtx.fillStyle = state.palette[colorIdx];
-            previewCtx.fillRect(offsetX + x * scale, offsetY + y * scale, scale, scale);
-          }
+            for (let y = 0; y < state.height; y++) {
+                for (let x = 0; x < state.width; x++) {
+                    const colorIdx = currentFramePixels[x + y * state.width];
+                    if (colorIdx >= 0 && colorIdx < state.palette.length) {
+                        previewCtx.fillStyle = state.palette[colorIdx];
+                        previewCtx.fillRect(offsetX + x * scale, offsetY + y * scale, scale, scale);
+                    }
+                }
+            }
         }
-      }
     }
-  }
 }
 
 /* Palette UI */
@@ -854,7 +974,7 @@ function renderPaletteUI() {
 function selectColor(index) {
     state.activeColorIndex = index;
     if (index === -1) setTool('erase');
-    else if (state.activeTool === 'erase') setTool('draw');
+    else if (state.activeTool === 'erase' || state.activeTool === 'select') setTool('draw');
     renderPaletteUI();
 }
 
@@ -877,6 +997,7 @@ function updateColorHex(idx, hexVal) {
 }
 
 function deleteColorSlot(idx) {
+    if (selection) commitSelection();
     if (state.palette.length <= 1) return;
     pushUndoState();
     state.palette.splice(idx, 1);
@@ -908,6 +1029,9 @@ function loadPalettePreset(key) {
 
 /* Tool Handlers */
 function setTool(toolName) {
+    if (toolName !== 'select' && selection) {
+        commitSelection();
+    }
     state.activeTool = toolName;
     document.querySelectorAll('.tool-btn').forEach(btn => btn.classList.remove('active'));
     if (toolName === 'draw') document.getElementById('toolPencil')?.classList.add('active');
@@ -918,8 +1042,14 @@ function setTool(toolName) {
     }
     if (toolName === 'fill') document.getElementById('toolFill')?.classList.add('active');
     if (toolName === 'pick') document.getElementById('toolEyedropper')?.classList.add('active');
+    if (toolName === 'select') document.getElementById('toolSelect')?.classList.add('active');
+
+    if (editorCanvas) {
+        editorCanvas.style.cursor = 'crosshair';
+    }
     renderPaletteUI();
-    document.getElementById("toolsDimBadge").innerHTML = toolName.charAt(0).toUpperCase() + toolName.substring(1);
+    const badge = document.getElementById('toolsDimBadge');
+    if (badge) badge.innerHTML = toolName.charAt(0).toUpperCase() + toolName.substring(1);
 }
 
 function updateBrushSize(val) {
@@ -948,10 +1078,79 @@ function getGridCoords(e) {
     return null;
 }
 
+function getGridCoordsClamped(e) {
+    const rect = editorCanvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+    const cellW = rect.width / state.width;
+    const cellH = rect.height / state.height;
+
+    const rawX = Math.floor((clientX - rect.left) / cellW);
+    const rawY = Math.floor((clientY - rect.top) / cellH);
+
+    return {
+        x: Math.max(0, Math.min(state.width - 1, rawX)),
+        y: Math.max(0, Math.min(state.height - 1, rawY))
+    };
+}
+
+/* Returns a deep copy of state.rows with the active frame's floating selection composited */
+function getSerializedRows() {
+    return state.rows.map((r, rIdx) => ({
+        id: r.id,
+        name: r.name,
+        frames: r.frames.map((f, fIdx) =>
+            (rIdx === state.activeRowIndex && fIdx === state.activeFrameIndex)
+                ? getCompositePixels()
+                : [...f]
+        )
+    }));
+}
+
 function handlePointerStart(e) {
     if (e.type === 'touchstart') e.preventDefault();
     const pt = getGridCoords(e);
     if (!pt) return;
+
+    if (state.activeTool === 'select') {
+        isMouseDown = true;
+
+        // 1. Clicked inside existing selection -> drag selected pixels
+        if (selection && isPointInSelection(pt.x, pt.y)) {
+            isMovingSelection = true;
+            dragOffset = { x: pt.x - selection.x, y: pt.y - selection.y };
+
+            if (!selection.lifted) {
+                pushUndoState();
+                const pixels = getActiveFramePixels();
+                const liftedPixels = new Array(selection.w * selection.h).fill(-1);
+                for (let dy = 0; dy < selection.h; dy++) {
+                    for (let dx = 0; dx < selection.w; dx++) {
+                        const gx = selection.x + dx;
+                        const gy = selection.y + dy;
+                        liftedPixels[dx + dy * selection.w] = pixels[gx + gy * state.width];
+                        pixels[gx + gy * state.width] = -1;
+                    }
+                }
+                selection.pixels = liftedPixels;
+                selection.lifted = true;
+            }
+            editorCanvas.style.cursor = 'grabbing';
+            return;
+        }
+
+        // 2. Clicked outside existing selection -> commit previous selection and start new marquee box
+        if (selection) {
+            commitSelection();
+        }
+
+        isSelecting = true;
+        selectStart = { x: pt.x, y: pt.y };
+        selection = { x: pt.x, y: pt.y, w: 1, h: 1, pixels: [], lifted: false };
+        renderEditorCanvas();
+        return;
+    }
 
     isMouseDown = true;
     lastPoint = pt;
@@ -965,9 +1164,40 @@ function handlePointerMove(e) {
     if (pt) {
         const coordEl = document.getElementById('coordInfo');
         if (coordEl) coordEl.innerHTML = `<i class="fa-solid fa-location-crosshairs me-1"></i> X: ${pt.x + 1}, Y: ${pt.y + 1}`;
+
+        if (state.activeTool === 'select' && !isMouseDown) {
+            editorCanvas.style.cursor = isPointInSelection(pt.x, pt.y) ? 'move' : 'crosshair';
+        }
     }
 
-    if (!isMouseDown || !pt) return;
+    if (!isMouseDown) return;
+
+    if (state.activeTool === 'select') {
+        const clampedPt = getGridCoordsClamped(e);
+
+        if (isSelecting && selectStart) {
+            const minX = Math.min(selectStart.x, clampedPt.x);
+            const maxX = Math.max(selectStart.x, clampedPt.x);
+            const minY = Math.min(selectStart.y, clampedPt.y);
+            const maxY = Math.max(selectStart.y, clampedPt.y);
+
+            selection.x = minX;
+            selection.y = minY;
+            selection.w = maxX - minX + 1;
+            selection.h = maxY - minY + 1;
+            renderEditorCanvas();
+        } else if (isMovingSelection && selection) {
+            const newX = clampedPt.x - dragOffset.x;
+            const newY = clampedPt.y - dragOffset.y;
+
+            selection.x = Math.max(-(selection.w - 1), Math.min(state.width - 1, newX));
+            selection.y = Math.max(-(selection.h - 1), Math.min(state.height - 1, newY));
+            renderAll();
+        }
+        return;
+    }
+
+    if (!pt) return;
     if (!lastPoint || lastPoint.x !== pt.x || lastPoint.y !== pt.y) {
         lastPoint = pt;
         applyTool(pt.x, pt.y);
@@ -975,6 +1205,21 @@ function handlePointerMove(e) {
 }
 
 function handlePointerEnd() {
+    if (state.activeTool === 'select' && isMouseDown) {
+        if (isSelecting) {
+            isSelecting = false;
+            selectStart = null;
+            startSelectionPulse();
+            renderEditorCanvas();
+        } else if (isMovingSelection) {
+            isMovingSelection = false;
+            editorCanvas.style.cursor = 'move';
+            renderFramesGridUI();
+            renderAll();
+            autoSaveAnim();
+        }
+    }
+
     isMouseDown = false;
     lastPoint = null;
 }
@@ -1037,6 +1282,7 @@ function floodFill(pixels, startX, startY, targetVal, fillVal) {
 }
 
 function applyGridSize() {
+    if (selection) commitSelection();
     const newW = parseInt(document.getElementById('gridWidth').value) || 5;
     const newH = parseInt(document.getElementById('gridHeight').value) || 5;
 
@@ -1066,6 +1312,13 @@ function applyGridSize() {
 }
 
 function clearCurrentFrame() {
+    if (selection) {
+        selection = null;
+        isSelecting = false;
+        isMovingSelection = false;
+        stopSelectionPulse();
+        if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+    }
     pushUndoState();
     const activeRow = state.rows[state.activeRowIndex];
     if (activeRow && activeRow.frames[state.activeFrameIndex]) {
@@ -1081,6 +1334,25 @@ function updatePuzzleScriptOutput() {
     if (typeof generateExportCode === 'function') {
         generateExportCode();
     }
+}
+
+/* Commits floating pixels back onto the active frame and clears selection */
+function commitSelection() {
+    if (!selection) return;
+    if (selection.lifted) {
+        const activeRow = state.rows[state.activeRowIndex];
+        if (activeRow && activeRow.frames[state.activeFrameIndex]) {
+            activeRow.frames[state.activeFrameIndex] = getCompositePixels();
+            autoSaveAnim();
+        }
+    }
+    selection = null;
+    isSelecting = false;
+    isMovingSelection = false;
+    stopSelectionPulse();
+    if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+    renderFramesGridUI();
+    renderAll();
 }
 
 function copyField(elementId) {
@@ -1230,6 +1502,13 @@ function pushUndoState() {
 }
 
 function undo() {
+    if (selection) {
+        selection = null;
+        isSelecting = false;
+        isMovingSelection = false;
+        stopSelectionPulse();
+        if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+    }
     if (state.undoStack.length === 0) return;
     state.redoStack.push({
         width: state.width,
@@ -1270,6 +1549,13 @@ function undo() {
 }
 
 function redo() {
+    if (selection) {
+        selection = null;
+        isSelecting = false;
+        isMovingSelection = false;
+        stopSelectionPulse();
+        if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+    }
     if (state.redoStack.length === 0) return;
     state.undoStack.push({
         width: state.width,
@@ -1325,7 +1611,7 @@ function autoSaveAnim() {
             width: state.width,
             height: state.height,
             palette: state.palette,
-            rows: state.rows,
+            rows: getSerializedRows(),
             interval: state.animInterval
         };
         localStorage.setItem('psae_autosave', JSON.stringify(data));
@@ -1391,7 +1677,7 @@ function saveAnimStateManual() {
             width: state.width,
             height: state.height,
             palette: state.palette,
-            rows: state.rows,
+            rows: getSerializedRows(),
             interval: state.animInterval,
             savedAt: dateStr
         };
@@ -1412,6 +1698,12 @@ function updateAnimKeysRegistry(newKey) {
     }
 }
 
+function getActiveFramePixels() {
+    const activeRow = state.rows[state.activeRowIndex];
+    if (!activeRow) return [];
+    return activeRow.frames[state.activeFrameIndex] || [];
+}
+
 function getAnimKeys() {
     try {
         const raw = localStorage.getItem('psae_saved_keys');
@@ -1419,6 +1711,25 @@ function getAnimKeys() {
     } catch (e) {
         return [];
     }
+}
+
+/* Returns active frame pixels with any floating selection composited on top */
+function getCompositePixels() {
+    const basePixels = getActiveFramePixels();
+    const result = [...basePixels];
+    if (selection && selection.lifted) {
+        for (let dy = 0; dy < selection.h; dy++) {
+            for (let dx = 0; dx < selection.w; dx++) {
+                const val = selection.pixels[dx + dy * selection.w];
+                const tx = selection.x + dx;
+                const ty = selection.y + dy;
+                if (val >= 0 && tx >= 0 && tx < state.width && ty >= 0 && ty < state.height) {
+                    result[tx + ty * state.width] = val;
+                }
+            }
+        }
+    }
+    return result;
 }
 
 function refreshSavedAnimsDropdown() {
@@ -1501,6 +1812,32 @@ function deleteSelectedAnimState() {
     showToast('Deleted snapshot.');
 }
 
+function deleteSelection() {
+    if (!selection) return;
+    if (!selection.lifted) {
+        pushUndoState();
+        const pixels = getActiveFramePixels();
+        for (let dy = 0; dy < selection.h; dy++) {
+            for (let dx = 0; dx < selection.w; dx++) {
+                const tx = selection.x + dx;
+                const ty = selection.y + dy;
+                if (tx >= 0 && tx < state.width && ty >= 0 && ty < state.height) {
+                    pixels[tx + ty * state.width] = -1;
+                }
+            }
+        }
+    }
+    selection = null;
+    isSelecting = false;
+    isMovingSelection = false;
+    stopSelectionPulse();
+    if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+    renderFramesGridUI();
+    renderAll();
+    autoSaveAnim();
+    showToast('Selection deleted');
+}
+
 /* Keyboard Shortcuts */
 function handleKeyDown(e) {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -1521,7 +1858,14 @@ function handleKeyDown(e) {
     else if (key === 'b') setTool('brush');
     else if (key === 'e') setTool('erase');
     else if (key === 'f') setTool('fill');
-    else if (key === 'p') setTool('pick');
+    else if (key === 's') setTool('select');
+    else if ((key === 'escape' || key === 'enter') && selection) {
+        e.preventDefault();
+        commitSelection();
+    } else if ((key === 'delete' || key === 'backspace') && selection) {
+        e.preventDefault();
+        deleteSelection();
+    }
 }
 
 function setPreviewScale(scale) {
@@ -1601,113 +1945,18 @@ function generateExportCode() {
     }
 }
 
-function getExportCodeForEnemy(exportCode){
-    
+function getExportCodeForEnemy(exportCode) {
+    const rows = getSerializedRows();
+
     exportCode.description = `These settings are general movement and animation rules for enemies/characters that should move only when the player moves.`;
-        exportCode.prelude = `realtime_interval ${exportCode.interval}`;
-
-        exportCode.objects = `( marker to prevent multiple frames per clock tick )\n${exportCode.animName}_hasAnimated\ntransparent\n\n`;
-
-        let allRowClassifications = [];
-        let firstFrameName = '';
-
-        state.rows.forEach((row, rIdx) => {
-            const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
-            let frameNamesInRow = [];
-
-            row.frames.forEach((framePixels, fIdx) => {
-                const frameName = `${rowName}_frame${fIdx}`;
-                if (!firstFrameName) firstFrameName = frameName;
-                frameNamesInRow.push(frameName);
-
-                let gridLines = [];
-                for (let y = 0; y < state.height; y++) {
-                    let rowStr = '';
-                    for (let x = 0; x < state.width; x++) {
-                        const colorIdx = framePixels[x + y * state.width];
-                        rowStr += colorIdx >= 0 ? (SYMBOL_MAP[colorIdx] || '?') : '.';
-                    }
-                    gridLines.push(rowStr);
-                }
-                exportCode.objects += `${frameName}\n${exportCode.colorsLine}\n${gridLines.join('\n')}\n\n`;
-            });
-
-            allRowClassifications.push(`${rowName} = ${frameNamesInRow.join(' or ')}`);
-        });
-
-        const allRowNames = state.rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
-        exportCode.legend = `( classify frames into directional states )\n${allRowClassifications.join('\n')}\n\n( group all directional states into main ${exportCode.animName} alias )\n${exportCode.animName} = ${allRowNames.join(' or ')}\n\n( use ${exportCode.mapChar} to place starting ${exportCode.animName} on map )\n${exportCode.mapChar} = ${firstFrameName || `${exportCode.animName}_MovingRight_frame0`}`;
-
-        exportCode.collision = `${exportCode.animName}_hasAnimated ( separate collision layer for animation state lock )\n\n( list the object that collide with this NPC )\n${exportCode.animName}_obstacle = Wall or Target or Crate or Player or ${exportCode.animName}`;
-
-        // RULES SECTION
-        exportCode.rules = `( clear animation marker at end of turn )\nlate [ ${exportCode.animName}_hasAnimated ] -> []\n\n( ${exportCode.animName} NPC only moves when the player moves )\n`;
-
-        // 1. NPC movement triggers based on player movement
-        state.rows.forEach((row) => {
-            const rowName = (row.name || `${exportCode.animName}_Row`).trim().replace(/[^a-z0-9_]/gi, '_');
-            const lowerName = rowName.toLowerCase();
-
-            let dir = 'right';
-            if (lowerName.includes('left')) dir = 'left';
-            else if (lowerName.includes('up')) dir = 'up';
-            else if (lowerName.includes('down')) dir = 'down';
-
-            exportCode.rules += `[ moving Player ] [ ${rowName} ] -> [ moving Player ] [ ${dir} ${rowName} ]\n`;
-        });
-
-        exportCode.rules += `\n`;
-
-        // 2. Standalone frame animation cycles
-        state.rows.forEach((row) => {
-            const rowName = (row.name || `${exportCode.animName}_Row`).trim().replace(/[^a-z0-9_]/gi, '_');
-            const frameCount = row.frames.length;
-
-            exportCode.rules += `( ${rowName} enemy animation cycle )\n`;
-            if (frameCount > 1) {
-                for (let fIdx = 0; fIdx < frameCount; fIdx++) {
-                    const nextIdx = (fIdx + 1) % frameCount;
-                    exportCode.rules += `[ ${rowName}_frame${fIdx} no ${exportCode.animName}_hasAnimated ] -> [ ${rowName}_frame${nextIdx} ${exportCode.animName}_hasAnimated ]\n`;
-                }
-            }
-            exportCode.rules += `\n`;
-        });
-
-        // Helper to resolve directional row names for collision turning
-        function getRowNameForDir(d) {
-            const found = state.rows.find(r => r.name.toLowerCase().includes(d));
-            if (found) return found.name.trim().replace(/[^a-z0-9_]/gi, '_');
-            if (d === 'right') return `${exportCode.animName}_MovingRight`;
-            if (d === 'left') return `${exportCode.animName}_MovingLeft`;
-            if (d === 'up') return `${exportCode.animName}_MovingUp`;
-            if (d === 'down') return `${exportCode.animName}_MovingDown`;
-            return `${exportCode.animName}_${d}`;
-        }
-
-        const rightRow = getRowNameForDir('right');
-        const leftRow = getRowNameForDir('left');
-        const upRow = getRowNameForDir('up');
-        const downRow = getRowNameForDir('down');
-
-        // 3. Clockwise obstacle turn rules
-        exportCode.rules += `[ > ${rightRow} | ${exportCode.animName}_obstacle ] -> [ ${downRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
-        exportCode.rules += `[ > ${leftRow} | ${exportCode.animName}_obstacle ] -> [ ${upRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
-        exportCode.rules += `[ > ${upRow} | ${exportCode.animName}_obstacle ] -> [ ${rightRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
-        exportCode.rules += `[ > ${downRow} | ${exportCode.animName}_obstacle ] -> [ ${leftRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
-        return exportCode;
-}
-
-function getExportCodeForPlayer(exportCode) {
-    exportCode.description = `These settings create an animation that cycles through once with each player move.`;
-    const keyRepeat = (parseFloat(exportCode.interval) + 0.1).toFixed(2);
-    exportCode.prelude = `realtime_interval ${exportCode.interval}\nthrottle_movement ${keyRepeat}`;
+    exportCode.prelude = `realtime_interval ${exportCode.interval}`;
 
     exportCode.objects = `( marker to prevent multiple frames per clock tick )\n${exportCode.animName}_hasAnimated\ntransparent\n\n`;
 
     let allRowClassifications = [];
     let firstFrameName = '';
 
-    state.rows.forEach((row, rIdx) => {
+    rows.forEach((row, rIdx) => {
         const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
         let frameNamesInRow = [];
 
@@ -1731,7 +1980,105 @@ function getExportCodeForPlayer(exportCode) {
         allRowClassifications.push(`${rowName} = ${frameNamesInRow.join(' or ')}`);
     });
 
-    const allRowNames = state.rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
+    const allRowNames = rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
+    exportCode.legend = `( classify frames into directional states )\n${allRowClassifications.join('\n')}\n\n( group all directional states into main ${exportCode.animName} alias )\n${exportCode.animName} = ${allRowNames.join(' or ')}\n\n( use ${exportCode.mapChar} to place starting ${exportCode.animName} on map )\n${exportCode.mapChar} = ${firstFrameName || `${exportCode.animName}_MovingRight_frame0`}`;
+
+    exportCode.collision = `${exportCode.animName}_hasAnimated ( separate collision layer for animation state lock )\n\n( list the object that collide with this NPC )\n${exportCode.animName}_obstacle = Wall or Target or Crate or Player or ${exportCode.animName}`;
+
+    // RULES SECTION
+    exportCode.rules = `( clear animation marker at end of turn )\nlate [ ${exportCode.animName}_hasAnimated ] -> []\n\n( ${exportCode.animName} NPC only moves when the player moves )\n`;
+
+    // 1. NPC movement triggers based on player movement
+    rows.forEach((row) => {
+        const rowName = (row.name || `${exportCode.animName}_Row`).trim().replace(/[^a-z0-9_]/gi, '_');
+        const lowerName = rowName.toLowerCase();
+
+        let dir = 'right';
+        if (lowerName.includes('left')) dir = 'left';
+        else if (lowerName.includes('up')) dir = 'up';
+        else if (lowerName.includes('down')) dir = 'down';
+
+        exportCode.rules += `[ moving Player ] [ ${rowName} ] -> [ moving Player ] [ ${dir} ${rowName} ]\n`;
+    });
+
+    exportCode.rules += `\n`;
+
+    // 2. Standalone frame animation cycles
+    rows.forEach((row) => {
+        const rowName = (row.name || `${exportCode.animName}_Row`).trim().replace(/[^a-z0-9_]/gi, '_');
+        const frameCount = row.frames.length;
+
+        exportCode.rules += `( ${rowName} enemy animation cycle )\n`;
+        if (frameCount > 1) {
+            for (let fIdx = 0; fIdx < frameCount; fIdx++) {
+                const nextIdx = (fIdx + 1) % frameCount;
+                exportCode.rules += `[ ${rowName}_frame${fIdx} no ${exportCode.animName}_hasAnimated ] -> [ ${rowName}_frame${nextIdx} ${exportCode.animName}_hasAnimated ]\n`;
+            }
+        }
+        exportCode.rules += `\n`;
+    });
+
+    // Helper to resolve directional row names for collision turning
+    function getRowNameForDir(d) {
+        const found = rows.find(r => r.name.toLowerCase().includes(d));
+        if (found) return found.name.trim().replace(/[^a-z0-9_]/gi, '_');
+        if (d === 'right') return `${exportCode.animName}_MovingRight`;
+        if (d === 'left') return `${exportCode.animName}_MovingLeft`;
+        if (d === 'up') return `${exportCode.animName}_MovingUp`;
+        if (d === 'down') return `${exportCode.animName}_MovingDown`;
+        return `${exportCode.animName}_${d}`;
+    }
+
+    const rightRow = getRowNameForDir('right');
+    const leftRow = getRowNameForDir('left');
+    const upRow = getRowNameForDir('up');
+    const downRow = getRowNameForDir('down');
+
+    // 3. Clockwise obstacle turn rules
+    exportCode.rules += `[ > ${rightRow} | ${exportCode.animName}_obstacle ] -> [ ${downRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
+    exportCode.rules += `[ > ${leftRow} | ${exportCode.animName}_obstacle ] -> [ ${upRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
+    exportCode.rules += `[ > ${upRow} | ${exportCode.animName}_obstacle ] -> [ ${rightRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
+    exportCode.rules += `[ > ${downRow} | ${exportCode.animName}_obstacle ] -> [ ${leftRow}_frame0 | ${exportCode.animName}_obstacle ]\n`;
+    return exportCode;
+}
+
+function getExportCodeForPlayer(exportCode) {
+    const rows = getSerializedRows();
+
+    exportCode.description = `These settings create an animation that cycles through once with each player move.`;
+    const keyRepeat = (parseFloat(exportCode.interval) + 0.1).toFixed(2);
+    exportCode.prelude = `realtime_interval ${exportCode.interval}\nthrottle_movement ${keyRepeat}`;
+
+    exportCode.objects = `( marker to prevent multiple frames per clock tick )\n${exportCode.animName}_hasAnimated\ntransparent\n\n`;
+
+    let allRowClassifications = [];
+    let firstFrameName = '';
+
+    rows.forEach((row, rIdx) => {
+        const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
+        let frameNamesInRow = [];
+
+        row.frames.forEach((framePixels, fIdx) => {
+            const frameName = `${rowName}_frame${fIdx}`;
+            if (!firstFrameName) firstFrameName = frameName;
+            frameNamesInRow.push(frameName);
+
+            let gridLines = [];
+            for (let y = 0; y < state.height; y++) {
+                let rowStr = '';
+                for (let x = 0; x < state.width; x++) {
+                    const colorIdx = framePixels[x + y * state.width];
+                    rowStr += colorIdx >= 0 ? (SYMBOL_MAP[colorIdx] || '?') : '.';
+                }
+                gridLines.push(rowStr);
+            }
+            exportCode.objects += `${frameName}\n${exportCode.colorsLine}\n${gridLines.join('\n')}\n\n`;
+        });
+
+        allRowClassifications.push(`${rowName} = ${frameNamesInRow.join(' or ')}`);
+    });
+
+    const allRowNames = rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
 
     // LEGEND SECTION
     let legendLines = [
@@ -1759,7 +2106,7 @@ function getExportCodeForPlayer(exportCode) {
     // RULES SECTION
     exportCode.rules = `( ${exportCode.animName} animation cycle )\n( completes one cycle each time player moves )\nlate [ ${exportCode.animName}_hasAnimated ] -> []\n\n`;
 
-    state.rows.forEach((row, rIdx) => {
+    rows.forEach((row, rIdx) => {
         const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
         const lowerName = rowName.toLowerCase();
         const frameCount = row.frames.length;
@@ -1793,155 +2140,158 @@ function getExportCodeForPlayer(exportCode) {
 }
 
 
-function getExportCodeForProjectile(exportCode){
+function getExportCodeForProjectile(exportCode) {
+    const rows = getSerializedRows();
+
     exportCode.description = `These settings generate projectile movement and animation rules for firing objects across the screen.`;
-        const keyRepeat = (parseFloat(exportCode.interval) + 0.1).toFixed(2);
-        exportCode.prelude = `realtime_interval ${exportCode.interval}\nthrottle_movement\nkey_repeat_interval ${keyRepeat}`;
+    const keyRepeat = (parseFloat(exportCode.interval) + 0.1).toFixed(2);
+    exportCode.prelude = `realtime_interval ${exportCode.interval}\nthrottle_movement\nkey_repeat_interval ${keyRepeat}`;
 
-        exportCode.objects = `( marker to prevent multiple frames per clock tick )\n${exportCode.animName}_hasAnimated\ntransparent\n\n`;
+    exportCode.objects = `( marker to prevent multiple frames per clock tick )\n${exportCode.animName}_hasAnimated\ntransparent\n\n`;
 
-        let allRowClassifications = [];
-        let firstFrameName = '';
+    let allRowClassifications = [];
+    let firstFrameName = '';
 
-        state.rows.forEach((row, rIdx) => {
-            const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
-            let frameNamesInRow = [];
+    rows.forEach((row, rIdx) => {
+        const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
+        let frameNamesInRow = [];
 
-            row.frames.forEach((framePixels, fIdx) => {
-                const frameName = `${rowName}_frame${fIdx}`;
-                if (!firstFrameName) firstFrameName = frameName;
-                frameNamesInRow.push(frameName);
+        row.frames.forEach((framePixels, fIdx) => {
+            const frameName = `${rowName}_frame${fIdx}`;
+            if (!firstFrameName) firstFrameName = frameName;
+            frameNamesInRow.push(frameName);
 
-                let gridLines = [];
-                for (let y = 0; y < state.height; y++) {
-                    let rowStr = '';
-                    for (let x = 0; x < state.width; x++) {
-                        const colorIdx = framePixels[x + y * state.width];
-                        rowStr += colorIdx >= 0 ? (SYMBOL_MAP[colorIdx] || '?') : '.';
-                    }
-                    gridLines.push(rowStr);
+            let gridLines = [];
+            for (let y = 0; y < state.height; y++) {
+                let rowStr = '';
+                for (let x = 0; x < state.width; x++) {
+                    const colorIdx = framePixels[x + y * state.width];
+                    rowStr += colorIdx >= 0 ? (SYMBOL_MAP[colorIdx] || '?') : '.';
                 }
-                exportCode.objects += `${frameName}\n${exportCode.colorsLine}\n${gridLines.join('\n')}\n\n`;
-            });
-
-            allRowClassifications.push(`${rowName} = ${frameNamesInRow.join(' or ')}`);
+                gridLines.push(rowStr);
+            }
+            exportCode.objects += `${frameName}\n${exportCode.colorsLine}\n${gridLines.join('\n')}\n\n`;
         });
 
-        const allRowNames = state.rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
-        exportCode.legend = `( classify frames into directional projectile aliases )\n${allRowClassifications.join('\n')}\n\n`
-        if(state.rows.length > 1){
-            exportCode.legend += `( group all projectile directions into main ${exportCode.animName} alias )\n${exportCode.animName} = ${allRowNames.join(' or ')}\n\n`
+        allRowClassifications.push(`${rowName} = ${frameNamesInRow.join(' or ')}`);
+    });
+
+    const allRowNames = rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
+    exportCode.legend = `( classify frames into directional projectile aliases )\n${allRowClassifications.join('\n')}\n\n`;
+    if (rows.length > 1) {
+        exportCode.legend += `( group all projectile directions into main ${exportCode.animName} alias )\n${exportCode.animName} = ${allRowNames.join(' or ')}\n\n`;
+    }
+    exportCode.legend += `( list objects that collide with ${exportCode.animName} here )\n${exportCode.animName}Obstacle = Wall or Crate\n\n`;
+    exportCode.legend += `( map symbol ${exportCode.mapChar} )\n${exportCode.mapChar} = ${firstFrameName}`;
+
+    exportCode.collision = `${exportCode.animName}_hasAnimated ( separate collision layer for animation marker )`;
+
+    exportCode.rules = `late [ ${exportCode.animName}_hasAnimated ] -> []\n\n`;
+
+    rows.forEach((row, rIdx) => {
+        const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
+        const lowerName = rowName.toLowerCase();
+
+        let dir = 'right';
+        if (lowerName.includes('left')) dir = 'left';
+        else if (lowerName.includes('up')) dir = 'up';
+        else if (lowerName.includes('down')) dir = 'down';
+
+        exportCode.rules += `( ${rowName} projectile movement & frame cycle )\n`;
+        const frameCount = row.frames.length;
+        for (let fIdx = 0; fIdx < frameCount; fIdx++) {
+            const currFrame = `${rowName}_frame${fIdx}`;
+            const nextFrame = `${rowName}_frame${(fIdx + 1) % frameCount}`;
+            exportCode.rules += `[ stationary Player ] [ ${currFrame} no ${exportCode.animName}_hasAnimated ] -> [ Player ] [ ${dir} ${nextFrame} ${exportCode.animName}_hasAnimated ]\n`;
         }
-        exportCode.legend += `( list objects that collide with ${exportCode.animName} here )\n${exportCode.animName}Obstacle = Wall or Crate\n\n`
-        exportCode.legend += `( map symbol ${exportCode.mapChar} )\n${exportCode.mapChar} = ${firstFrameName}`;
-        
-        
 
-        exportCode.collision = `${exportCode.animName}_hasAnimated ( separate collision layer for animation marker )`;
+        exportCode.rules += `( collision & obstacle destruction )\n`;
+        exportCode.rules += `[ ${rowName} target ] -> [ target ]\n`;
+        exportCode.rules += `[ ${rowName} ${exportCode.animName}Obstacle ] -> [ ${exportCode.animName}Obstacle ]\n\n`;
+    });
 
-        exportCode.rules = `late [ ${exportCode.animName}_hasAnimated ] -> []\n\n`;
+    exportCode.rules += `( spawn ${exportCode.animName} when action button pressed )\n`;
+    rows.forEach((row, rIdx) => {
+        const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
+        const lowerName = rowName.toLowerCase();
+        let dir = 'right';
+        if (lowerName.includes('left')) dir = 'left';
+        else if (lowerName.includes('up')) dir = 'up';
+        else if (lowerName.includes('down')) dir = 'down';
 
-        state.rows.forEach((row, rIdx) => {
-            const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
-            const lowerName = rowName.toLowerCase();
+        exportCode.rules += `[ action Player_facing_${dir} ] -> [ Player_facing_${dir} ${rowName}_frame0 ]\n`;
+    });
+    return exportCode;
+}
 
-            let dir = 'right';
-            if (lowerName.includes('left')) dir = 'left';
-            else if (lowerName.includes('up')) dir = 'up';
-            else if (lowerName.includes('down')) dir = 'down';
+function getExportCodeForStationary(exportCode) {
+    const rows = getSerializedRows();
 
-            exportCode.rules += `( ${rowName} projectile movement & frame cycle )\n`;
-            const frameCount = row.frames.length;
+    // Stationary mode
+    exportCode.description = `These settings work well for "Stationary" objects that either don't move at all or cycle frames continuously.`;
+    exportCode.prelude = `realtime_interval ${exportCode.interval}`;
+
+    exportCode.objects = `( marker to prevent multiple frames per clock tick )\n${exportCode.animName}_hasAnimated\ntransparent\n\n`;
+
+    let allRowClassifications = [];
+    let firstFrameName = '';
+
+    rows.forEach((row, rIdx) => {
+        const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
+        let frameNamesInRow = [];
+
+        row.frames.forEach((framePixels, fIdx) => {
+            const frameName = `${rowName}_frame${fIdx}`;
+            if (!firstFrameName) firstFrameName = frameName;
+            frameNamesInRow.push(frameName);
+
+            let gridLines = [];
+            for (let y = 0; y < state.height; y++) {
+                let rowStr = '';
+                for (let x = 0; x < state.width; x++) {
+                    const colorIdx = framePixels[x + y * state.width];
+                    rowStr += colorIdx >= 0 ? (SYMBOL_MAP[colorIdx] || '?') : '.';
+                }
+                gridLines.push(rowStr);
+            }
+            exportCode.objects += `${frameName}\n${exportCode.colorsLine}\n${gridLines.join('\n')}\n\n`;
+        });
+
+        allRowClassifications.push(`${rowName} = ${frameNamesInRow.join(' or ')}`);
+    });
+
+    const allRowNames = rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
+    exportCode.legend = `( classify frames into animation alias )\n${allRowClassifications.join('\n')}\n\n`;
+    if (rows.length > 1) {
+        exportCode.legend += `${exportCode.animName} = ${allRowNames.join(' or ')}\n\n`;
+    }
+    exportCode.legend += `( map symbol ${exportCode.mapChar} )\n${exportCode.mapChar} = ${firstFrameName}`;
+
+    exportCode.collision = `${exportCode.animName}_hasAnimated ( separate collision layer )`;
+
+    exportCode.rules = `late [ ${exportCode.animName}_hasAnimated ] -> []\n\n`;
+
+    rows.forEach((row, rIdx) => {
+        const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
+        exportCode.rules += `( ${rowName} frame cycling rule )\n`;
+        const frameCount = row.frames.length;
+        if (frameCount > 1) {
             for (let fIdx = 0; fIdx < frameCount; fIdx++) {
                 const currFrame = `${rowName}_frame${fIdx}`;
                 const nextFrame = `${rowName}_frame${(fIdx + 1) % frameCount}`;
-                exportCode.rules += `[ stationary Player ] [ ${currFrame} no ${exportCode.animName}_hasAnimated ] -> [ Player ] [ ${dir} ${nextFrame} ${exportCode.animName}_hasAnimated ]\n`;
+                exportCode.rules += `[ stationary Player ] [ ${currFrame} no ${exportCode.animName}_hasAnimated ] -> [ Player ] [ ${nextFrame} ${exportCode.animName}_hasAnimated ]\n`;
             }
-
-            exportCode.rules += `( collision & obstacle destruction )\n`;
-            exportCode.rules += `[ ${rowName} target ] -> [ target ]\n`;
-            exportCode.rules += `[ ${rowName} ${exportCode.animName}Obstacle ] -> [ ${exportCode.animName}Obstacle ]\n\n`;
-        });
-
-        exportCode.rules += `( spawn ${exportCode.animName} when action button pressed )\n`;
-        state.rows.forEach((row, rIdx) => {
-            const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
-            const lowerName = rowName.toLowerCase();
-            let dir = 'right';
-            if (lowerName.includes('left')) dir = 'left';
-            else if (lowerName.includes('up')) dir = 'up';
-            else if (lowerName.includes('down')) dir = 'down';
-
-            exportCode.rules += `[ action Player_facing_${dir} ] -> [ Player_facing_${dir} ${rowName}_frame0 ]\n`;
-        });
-        return exportCode;
-}
-
-function getExportCodeForStationary(exportCode){
-    // Stationary mode
-        exportCode.description = `These settings work well for "Stationary" objects that either don't move at all or cycle frames continuously.`;
-        exportCode.prelude = `realtime_interval ${exportCode.interval}`;
-
-        exportCode.objects = `( marker to prevent multiple frames per clock tick )\n${exportCode.animName}_hasAnimated\ntransparent\n\n`;
-
-        let allRowClassifications = [];
-        let firstFrameName = '';
-
-        state.rows.forEach((row, rIdx) => {
-            const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
-            let frameNamesInRow = [];
-
-            row.frames.forEach((framePixels, fIdx) => {
-                const frameName = `${rowName}_frame${fIdx}`;
-                if (!firstFrameName) firstFrameName = frameName;
-                frameNamesInRow.push(frameName);
-
-                let gridLines = [];
-                for (let y = 0; y < state.height; y++) {
-                    let rowStr = '';
-                    for (let x = 0; x < state.width; x++) {
-                        const colorIdx = framePixels[x + y * state.width];
-                        rowStr += colorIdx >= 0 ? (SYMBOL_MAP[colorIdx] || '?') : '.';
-                    }
-                    gridLines.push(rowStr);
-                }
-                exportCode.objects += `${frameName}\n${exportCode.colorsLine}\n${gridLines.join('\n')}\n\n`;
-            });
-
-            allRowClassifications.push(`${rowName} = ${frameNamesInRow.join(' or ')}`);
-        });
-
-        const allRowNames = state.rows.map((r, i) => (r.name || `${exportCode.animName}_Row${i}`).trim().replace(/[^a-z0-9_]/gi, '_'));
-        exportCode.legend = `( classify frames into animation alias )\n${allRowClassifications.join('\n')}\n\n`
-        if(state.rows.length > 1){
-            exportCode.legend +=`${exportCode.animName} = ${allRowNames.join(' or ')}\n\n`
+        } else {
+            exportCode.rules += `( single frame animation - no cycling rules required )\n`;
         }
-        exportCode.legend +=`( map symbol ${exportCode.mapChar} )\n${exportCode.mapChar} = ${firstFrameName}`;
-
-        exportCode.collision = `${exportCode.animName}_hasAnimated ( separate collision layer )`;
-
-        exportCode.rules = `late [ ${exportCode.animName}_hasAnimated ] -> []\n\n`;
-
-        state.rows.forEach((row, rIdx) => {
-            const rowName = (row.name || `${exportCode.animName}_Row${rIdx}`).trim().replace(/[^a-z0-9_]/gi, '_');
-            exportCode.rules += `( ${rowName} frame cycling rule )\n`;
-            const frameCount = row.frames.length;
-            if (frameCount > 1) {
-                for (let fIdx = 0; fIdx < frameCount; fIdx++) {
-                    const currFrame = `${rowName}_frame${fIdx}`;
-                    const nextFrame = `${rowName}_frame${(fIdx + 1) % frameCount}`;
-                    exportCode.rules += `[ stationary Player ] [ ${currFrame} no ${exportCode.animName}_hasAnimated ] -> [ Player ] [ ${nextFrame} ${exportCode.animName}_hasAnimated ]\n`;
-                }
-            } else {
-                exportCode.rules += `( single frame animation - no cycling rules required )\n`;
-            }
-            exportCode.rules += `\n`;
-        });
-        return exportCode;
+        exportCode.rules += `\n`;
+    });
+    return exportCode;
 }
 
 /* Frame Transformation Actions */
 function shiftGrid(dir) {
+    if (selection) commitSelection();
     pushUndoState();
     const w = state.width;
     const h = state.height;
@@ -1985,6 +2335,7 @@ function shiftGrid(dir) {
 }
 
 function flipGrid(dir) {
+    if (selection) commitSelection();
     pushUndoState();
     const w = state.width;
     const h = state.height;
@@ -2022,6 +2373,7 @@ function flipGrid(dir) {
 }
 
 function rotate90() {
+    if (selection) commitSelection();
     pushUndoState();
     const oldW = state.width;
     const oldH = state.height;
@@ -2060,6 +2412,7 @@ function rotate90() {
     autoSaveAnim();
 }
 function growX() {
+    if (selection) commitSelection();
     pushUndoState();
     const w = state.width;
     const h = state.height;
@@ -2085,6 +2438,7 @@ function growX() {
 }
 
 function growY() {
+    if (selection) commitSelection();
     pushUndoState();
     const w = state.width;
     const h = state.height;
@@ -2110,6 +2464,7 @@ function growY() {
 }
 
 function shrinkX() {
+    if (selection) commitSelection();
     pushUndoState();
     const w = state.width;
     const h = state.height;
@@ -2134,6 +2489,7 @@ function shrinkX() {
 }
 
 function shrinkY() {
+    if (selection) commitSelection();
     pushUndoState();
     const w = state.width;
     const h = state.height;

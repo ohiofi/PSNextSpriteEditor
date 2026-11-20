@@ -191,39 +191,49 @@
                         <span class="badge bg-secondary small-2" id="toolsDimBadge">Draw</span>
                     </div>
                     <div class="card-body p-2 p-xl-3 collapse show" id="toolsCardBody">
-                        <div class="d-grid gap-2">
-                            <div class="btn-group w-100" role="group">
-                                <button class="btn btn-outline-secondary tool-btn active w-50" id="toolPencil"
-                                    onclick="setTool('draw')">
-                                    <i class="fa-solid fa-pencil"></i>
-                                    <span class="tool-label">[D]raw</span>
-                                </button>
-                                <button class="btn btn-outline-secondary tool-btn w-50" id="toolEraser"
-                                    onclick="setTool('erase')">
-                                    <i class="fa-solid fa-eraser"></i>
-                                    <span class="tool-label">[E]rase</span>
-                                </button>
-                            </div>
-                            <!-- Row 2: Fill, Brush & Size -->
-                            <div class="input-group w-100">
-                                <button class="btn btn-outline-secondary tool-btn w-50" id="toolFill"
-                                    onclick="setTool('fill')">
-                                    <i class="fa-solid fa-fill-drip"></i>
-                                    <span class="tool-label">[F]ill</span>
-                                </button>
-                                <button class="btn btn-outline-secondary tool-btn flex-grow-1" id="toolBrush"
-                                    onclick="setTool('brush')">
-                                    <i class="fa-solid fa-paint-brush"></i>
-                                    <span class="tool-label">[B]rush</span>
-                                </button>
-                                <input type="number" id="brushSizeInput"
-                                    class="form-control bg-dark text-white border-secondary text-left fw-bold px-1"
-                                    style="max-width: 52px" value="2" min="1" max="16"
-                                    oninput="updateBrushSize(this.value)" />
-                            </div>
+    <div class="d-grid gap-2">
+        <!-- Row 1: Draw & Erase -->
+        <div class="btn-group w-100" role="group">
+            <button class="btn btn-outline-secondary tool-btn active w-50" id="toolPencil"
+                onclick="setTool('draw')">
+                <i class="fa-solid fa-pencil"></i>
+                <span class="tool-label">[D]raw</span>
+            </button>
+            <button class="btn btn-outline-secondary tool-btn w-50" id="toolEraser"
+                onclick="setTool('erase')">
+                <i class="fa-solid fa-eraser"></i>
+                <span class="tool-label">[E]rase</span>
+            </button>
+        </div>
 
-                        </div>
-                    </div>
+        <!-- Row 2: Fill & Select -->
+        <div class="btn-group w-100" role="group">
+            <button class="btn btn-outline-secondary tool-btn w-50" id="toolFill"
+                onclick="setTool('fill')">
+                <i class="fa-solid fa-fill-drip"></i>
+                <span class="tool-label">[F]ill</span>
+            </button>
+            <button class="btn btn-outline-secondary tool-btn w-50" id="toolSelect"
+                onclick="setTool('select')">
+                <i class="fa-solid fa-vector-square"></i>
+                <span class="tool-label">[S]elect</span>
+            </button>
+        </div>
+
+        <!-- Row 3: Brush & Size -->
+        <div class="input-group w-100">
+            <button class="btn btn-outline-secondary tool-btn flex-grow-1" id="toolBrush"
+                onclick="setTool('brush')">
+                <i class="fa-solid fa-paint-brush"></i>
+                <span class="tool-label">[B]rush</span>
+            </button>
+            <input type="number" id="brushSizeInput"
+                class="form-control bg-dark text-white border-secondary text-center fw-bold px-1"
+                style="max-width: 60px;" value="2" min="1" max="16"
+                oninput="updateBrushSize(this.value)" />
+        </div>
+    </div>
+</div>
                 </div>
 
                 <!-- Transform Controls Card (Starts Closed) -->

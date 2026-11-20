@@ -31,6 +31,13 @@ let mapState = {
 let isMapMouseDown = false;
 let lastMapPoint = null;
 let mapCanvas, mapCtx;
+/* Map Selection Tool State */
+let mapSelection = null; // { x, y, w, h, tiles: [], lifted: boolean }
+let isMapSelecting = false;
+let isMapMovingSelection = false;
+let mapSelectStart = null;
+let mapDragOffset = { x: 0, y: 0 };
+let mapSelectionAnimFrame = null;
 
 /* Initialize Map Editor */
 window.addEventListener('DOMContentLoaded', () => {
@@ -70,6 +77,16 @@ function initMapGrid(w, h) {
   document.getElementById('mapWidth').value = w;
   document.getElementById('mapHeight').value = h;
   document.getElementById('mapDimBadge').innerText = `${w} x ${h}`;
+}
+
+function isPointInMapSelection(x, y) {
+  if (!mapSelection) return false;
+  return (
+    x >= mapSelection.x &&
+    x < mapSelection.x + mapSelection.w &&
+    y >= mapSelection.y &&
+    y < mapSelection.y + mapSelection.h
+  );
 }
 
 /* Parse OBJECTS & LEGEND from PuzzleScript Code */
@@ -324,7 +341,7 @@ function selectLegendSymbol(symbolKey) {
   mapState.activeSymbol = symbolKey;
   if (symbolKey === '') {
     setMapTool('erase');
-  } else if (mapState.activeTool === 'erase') {
+  } else if (mapState.activeTool === 'erase' || mapState.activeTool === 'select') {
     setMapTool('draw');
   }
   renderObjectsPaletteUI();
@@ -334,23 +351,34 @@ function updateMapBrushSize(val) {
   const sz = parseInt(val, 10);
   if (!isNaN(sz) && sz >= 1 && sz <= 32) {
     mapState.brushSize = sz;
-    setMapTool('brush'); // Automatically activate brush tool
+    setMapTool('brush');
   }
 }
 
+// Aliases in case generic tool handlers are called
+const setTool = setMapTool;
+const updateBrushSize = updateMapBrushSize;
+
 function setMapTool(toolName) {
+  if (toolName !== 'select' && mapSelection) {
+    commitMapSelection();
+  }
   mapState.activeTool = toolName;
   document.querySelectorAll('.tool-btn').forEach(btn => btn.classList.remove('active'));
 
-  if (toolName === 'draw') document.getElementById('toolPencil').classList.add('active');
-  if (toolName === 'brush') document.getElementById('toolBrush').classList.add('active');
+  if (toolName === 'draw') document.getElementById('toolPencil')?.classList.add('active');
+  if (toolName === 'brush') document.getElementById('toolBrush')?.classList.add('active');
   if (toolName === 'erase') {
-    document.getElementById('toolEraser').classList.add('active');
+    document.getElementById('toolEraser')?.classList.add('active');
     mapState.activeSymbol = '';
   }
-  if (toolName === 'fill') document.getElementById('toolFill').classList.add('active');
-  if (toolName === 'pick') document.getElementById('toolEyedropper').classList.add('active');
+  if (toolName === 'fill') document.getElementById('toolFill')?.classList.add('active');
+  if (toolName === 'pick') document.getElementById('toolEyedropper')?.classList.add('active');
+  if (toolName === 'select') document.getElementById('toolSelect')?.classList.add('active');
 
+  if (mapCanvas) {
+    mapCanvas.style.cursor = 'crosshair';
+  }
   renderObjectsPaletteUI();
 }
 
@@ -374,6 +402,7 @@ function renderMapCanvas() {
   const autoBG = document.getElementById('toggleAutoBackground').checked;
   const defaultBGObj = mapState.objects['Background'] || Object.values(mapState.objects)[0];
 
+  // 1. Draw Base Map Grid
   for (let y = 0; y < mapState.height; y++) {
     for (let x = 0; x < mapState.width; x++) {
       const sym = mapState.grid[y][x];
@@ -394,7 +423,29 @@ function renderMapCanvas() {
     }
   }
 
-  // Draw Grid Overlay Lines
+  // 2. Draw Floating Selection Tiles (if lifted)
+  if (mapSelection && mapSelection.lifted) {
+    for (let dy = 0; dy < mapSelection.h; dy++) {
+      for (let dx = 0; dx < mapSelection.w; dx++) {
+        const sym = mapSelection.tiles[dx + dy * mapSelection.w];
+        const tx = mapSelection.x + dx;
+        const ty = mapSelection.y + dy;
+        if (sym && sym !== '.' && tx >= 0 && tx < mapState.width && ty >= 0 && ty < mapState.height) {
+          const objNames = mapState.legend[sym];
+          if (objNames && objNames.length > 0) {
+            objNames.forEach(objName => {
+              const obj = mapState.objects[objName];
+              if (obj) {
+                drawSingleObjectOnCanvas(mapCtx, obj, tx * tileSize, ty * tileSize, tileSize);
+              }
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Draw Grid Overlay Lines
   const showGrid = document.getElementById('toggleMapGrid').checked;
   if (showGrid && tileSize >= 4) {
     mapCtx.strokeStyle = 'rgba(128, 128, 128, 0.4)';
@@ -413,16 +464,69 @@ function renderMapCanvas() {
       mapCtx.lineTo(mapCanvas.width, y * tileSize + 0.5);
       mapCtx.stroke();
     }
+
+    mapCtx.beginPath();
+    mapCtx.moveTo(mapCanvas.width - 0.5, 0);
+    mapCtx.lineTo(mapCanvas.width - 0.5, mapCanvas.height - 0.5);
+    mapCtx.stroke();
+    mapCtx.beginPath();
+    mapCtx.moveTo(0, mapCanvas.height - 0.5);
+    mapCtx.lineTo(mapCanvas.width - 0.5, mapCanvas.height - 0.5);
+    mapCtx.stroke();
   }
 
-  mapCtx.beginPath();
-  mapCtx.moveTo(mapCanvas.width - 0.5, 0);
-  mapCtx.lineTo(mapCanvas.width - 0.5, mapCanvas.height - 0.5);
-  mapCtx.stroke();
-  mapCtx.beginPath();
-  mapCtx.moveTo(0, mapCanvas.height - 0.5);
-  mapCtx.lineTo(mapCanvas.width - 0.5, mapCanvas.height - 0.5);
-  mapCtx.stroke();
+  // 4. Draw Selection Marquee & Pulsing Glow
+  if (mapSelection) {
+    const sx = mapSelection.x * tileSize;
+    const sy = mapSelection.y * tileSize;
+    const sw = mapSelection.w * tileSize;
+    const sh = mapSelection.h * tileSize;
+
+    const pulse = isMapSelecting ? 0.5 : (Math.sin(performance.now() / 180) * 0.5 + 0.5);
+
+    mapCtx.save();
+
+    if (!isMapSelecting) {
+      let hasTile = false;
+      for (let dy = 0; dy < mapSelection.h; dy++) {
+        for (let dx = 0; dx < mapSelection.w; dx++) {
+          const tx = mapSelection.x + dx;
+          const ty = mapSelection.y + dy;
+          if (tx < 0 || tx >= mapState.width || ty < 0 || ty >= mapState.height) continue;
+
+          const val = mapSelection.lifted
+            ? mapSelection.tiles[dx + dy * mapSelection.w]
+            : mapState.grid[ty][tx];
+
+          if (val && val !== '.') {
+            hasTile = true;
+            mapCtx.fillStyle = `rgba(255, 255, 255, ${0.12 + 0.32 * pulse})`;
+            mapCtx.fillRect(tx * tileSize, ty * tileSize, tileSize, tileSize);
+          }
+        }
+      }
+
+      if (!hasTile) {
+        mapCtx.fillStyle = `rgba(13, 202, 240, ${0.1 + 0.2 * pulse})`;
+        mapCtx.fillRect(sx, sy, sw, sh);
+      }
+
+      mapCtx.shadowColor = `rgba(13, 202, 240, ${0.55 + 0.45 * pulse})`;
+      mapCtx.shadowBlur = 6 + 10 * pulse;
+    }
+
+    mapCtx.lineWidth = 2;
+    mapCtx.setLineDash([5, 4]);
+    mapCtx.lineDashOffset = isMapSelecting ? 0 : -(performance.now() / 50) % 9;
+    mapCtx.strokeStyle = '#ffffff';
+    mapCtx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
+
+    mapCtx.lineDashOffset = isMapSelecting ? 4.5 : (-(performance.now() / 50) + 4.5) % 9;
+    mapCtx.strokeStyle = '#0dcaf0';
+    mapCtx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
+
+    mapCtx.restore();
+  }
 
   updateZoomDisplay();
 }
@@ -450,6 +554,24 @@ function drawSingleObjectOnCanvas(ctx, obj, xPos, yPos, size) {
   }
 }
 
+/* Returns a 2D grid copy with any floating selection composited on top */
+function getCompositeMapGrid() {
+  const result = mapState.grid.map(row => [...row]);
+  if (mapSelection && mapSelection.lifted) {
+    for (let dy = 0; dy < mapSelection.h; dy++) {
+      for (let dx = 0; dx < mapSelection.w; dx++) {
+        const val = mapSelection.tiles[dx + dy * mapSelection.w];
+        const tx = mapSelection.x + dx;
+        const ty = mapSelection.y + dy;
+        if (val && val !== '.' && tx >= 0 && tx < mapState.width && ty >= 0 && ty < mapState.height) {
+          result[ty][tx] = val;
+        }
+      }
+    }
+  }
+  return result;
+}
+
 /* Mouse / Touch Pointer Handling */
 function getMapGridCoords(e) {
   const rect = mapCanvas.getBoundingClientRect();
@@ -471,10 +593,65 @@ function getMapGridCoords(e) {
   return null;
 }
 
+function getMapGridCoordsClamped(e) {
+  const rect = mapCanvas.getBoundingClientRect();
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+  const cellW = rect.width / mapState.width;
+  const cellH = rect.height / mapState.height;
+
+  const rawX = Math.floor((clientX - rect.left) / cellW);
+  const rawY = Math.floor((clientY - rect.top) / cellH);
+
+  return {
+    x: Math.max(0, Math.min(mapState.width - 1, rawX)),
+    y: Math.max(0, Math.min(mapState.height - 1, rawY))
+  };
+}
+
 function handleMapPointerStart(e) {
   if (e.type === 'touchstart') e.preventDefault();
   const pt = getMapGridCoords(e);
   if (!pt) return;
+
+  if (mapState.activeTool === 'select') {
+    isMapMouseDown = true;
+
+    // 1. Clicked inside existing selection -> drag selected tiles
+    if (mapSelection && isPointInMapSelection(pt.x, pt.y)) {
+      isMapMovingSelection = true;
+      mapDragOffset = { x: pt.x - mapSelection.x, y: pt.y - mapSelection.y };
+
+      if (!mapSelection.lifted) {
+        pushMapUndoState();
+        const liftedTiles = new Array(mapSelection.w * mapSelection.h).fill('.');
+        for (let dy = 0; dy < mapSelection.h; dy++) {
+          for (let dx = 0; dx < mapSelection.w; dx++) {
+            const gx = mapSelection.x + dx;
+            const gy = mapSelection.y + dy;
+            liftedTiles[dx + dy * mapSelection.w] = mapState.grid[gy][gx];
+            mapState.grid[gy][gx] = '.';
+          }
+        }
+        mapSelection.tiles = liftedTiles;
+        mapSelection.lifted = true;
+      }
+      mapCanvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    // 2. Clicked outside selection -> commit existing selection and start a new marquee box
+    if (mapSelection) {
+      commitMapSelection();
+    }
+
+    isMapSelecting = true;
+    mapSelectStart = { x: pt.x, y: pt.y };
+    mapSelection = { x: pt.x, y: pt.y, w: 1, h: 1, tiles: [], lifted: false };
+    renderMapCanvas();
+    return;
+  }
 
   isMapMouseDown = true;
   lastMapPoint = pt;
@@ -486,12 +663,45 @@ function handleMapPointerStart(e) {
 function handleMapPointerMove(e) {
   if (e.type === 'touchmove') e.preventDefault();
   const pt = getMapGridCoords(e);
+
   if (pt) {
-    document.getElementById('mapCoordInfo').innerHTML = `<i class="fa-solid fa-location-crosshairs me-1"></i> X: ${pt.x + 1}, Y: ${pt.y + 1}`;
+    document.getElementById('mapCoordInfo').innerHTML =
+      `<i class="fa-solid fa-location-crosshairs me-1"></i> X: ${pt.x + 1}, Y: ${pt.y + 1}`;
+
+    if (mapState.activeTool === 'select' && !isMapMouseDown) {
+      mapCanvas.style.cursor = isPointInMapSelection(pt.x, pt.y) ? 'move' : 'crosshair';
+    }
   }
 
-  if (!isMapMouseDown || !pt) return;
+  if (!isMapMouseDown) return;
 
+  if (mapState.activeTool === 'select') {
+    const clampedPt = getMapGridCoordsClamped(e);
+
+    if (isMapSelecting && mapSelectStart) {
+      const minX = Math.min(mapSelectStart.x, clampedPt.x);
+      const maxX = Math.max(mapSelectStart.x, clampedPt.x);
+      const minY = Math.min(mapSelectStart.y, clampedPt.y);
+      const maxY = Math.max(mapSelectStart.y, clampedPt.y);
+
+      mapSelection.x = minX;
+      mapSelection.y = minY;
+      mapSelection.w = maxX - minX + 1;
+      mapSelection.h = maxY - minY + 1;
+      renderMapCanvas();
+    } else if (isMapMovingSelection && mapSelection) {
+      const newX = clampedPt.x - mapDragOffset.x;
+      const newY = clampedPt.y - mapDragOffset.y;
+
+      mapSelection.x = Math.max(-(mapSelection.w - 1), Math.min(mapState.width - 1, newX));
+      mapSelection.y = Math.max(-(mapSelection.h - 1), Math.min(mapState.height - 1, newY));
+      renderMapCanvas();
+      updatePSLevelOutput();
+    }
+    return;
+  }
+
+  if (!pt) return;
   if (!lastMapPoint || lastMapPoint.x !== pt.x || lastMapPoint.y !== pt.y) {
     lastMapPoint = pt;
     applyMapTool(pt.x, pt.y);
@@ -499,6 +709,21 @@ function handleMapPointerMove(e) {
 }
 
 function handleMapPointerEnd() {
+  if (mapState.activeTool === 'select' && isMapMouseDown) {
+    if (isMapSelecting) {
+      isMapSelecting = false;
+      mapSelectStart = null;
+      startMapSelectionPulse();
+      renderMapCanvas();
+    } else if (isMapMovingSelection) {
+      isMapMovingSelection = false;
+      mapCanvas.style.cursor = 'move';
+      renderMapCanvas();
+      updatePSLevelOutput();
+      autoSaveMap();
+    }
+  }
+
   isMapMouseDown = false;
   lastMapPoint = null;
 }
@@ -561,6 +786,7 @@ function applyMapDimensions() {
   const newH = parseInt(document.getElementById('mapHeight').value) || 10;
 
   if (newW === mapState.width && newH === mapState.height) return;
+  if (mapSelection) commitMapSelection();
 
   pushMapUndoState();
 
@@ -590,6 +816,13 @@ function setQuickMapSize(w, h) {
 }
 
 function clearMapGrid() {
+  if (mapSelection) {
+    mapSelection = null;
+    isMapSelecting = false;
+    isMapMovingSelection = false;
+    stopMapSelectionPulse();
+    if (mapCanvas) mapCanvas.style.cursor = 'crosshair';
+  }
   pushMapUndoState();
   mapState.grid = Array.from({ length: mapState.height }, () => Array(mapState.width).fill('.'));
   renderMapCanvas();
@@ -600,14 +833,31 @@ function clearMapGrid() {
 
 function updatePSLevelOutput() {
   const mapName = (document.getElementById('mapNameInput') ? document.getElementById('mapNameInput').value.trim() : '') || 'Level 1';
+  const grid = getCompositeMapGrid();
   let levelLines = [`( ${mapName} )`];
 
   for (let y = 0; y < mapState.height; y++) {
-    levelLines.push(mapState.grid[y].join(''));
+    levelLines.push(grid[y].join(''));
   }
 
   document.getElementById('psLevelOutput').value = levelLines.join('\n');
   autoSaveMap();
+}
+
+/* Commits floating tiles back onto mapState.grid and clears selection */
+function commitMapSelection() {
+  if (!mapSelection) return;
+  if (mapSelection.lifted) {
+    mapState.grid = getCompositeMapGrid();
+    autoSaveMap();
+  }
+  mapSelection = null;
+  isMapSelecting = false;
+  isMapMovingSelection = false;
+  stopMapSelectionPulse();
+  if (mapCanvas) mapCanvas.style.cursor = 'crosshair';
+  renderMapCanvas();
+  updatePSLevelOutput();
 }
 
 function copyMapLevelCode() {
@@ -690,11 +940,12 @@ function exportMapPNG() {
   const ctx = exportCanvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
 
+  const grid = getCompositeMapGrid();
   const defaultBGObj = mapState.objects['Background'] || Object.values(mapState.objects)[0];
 
   for (let y = 0; y < mapState.height; y++) {
     for (let x = 0; x < mapState.width; x++) {
-      const sym = mapState.grid[y][x];
+      const sym = grid[y][x];
       const objNames = mapState.legend[sym];
 
       if (defaultBGObj && (!objNames || !objNames.includes('Background'))) {
@@ -735,6 +986,13 @@ function pushMapUndoState() {
 
 function undoMap() {
   if (mapState.undoStack.length === 0) return;
+  if (mapSelection) {
+    mapSelection = null;
+    isMapSelecting = false;
+    isMapMovingSelection = false;
+    stopMapSelectionPulse();
+    if (mapCanvas) mapCanvas.style.cursor = 'crosshair';
+  }
   mapState.redoStack.push({
     width: mapState.width,
     height: mapState.height,
@@ -758,6 +1016,13 @@ function undoMap() {
 
 function redoMap() {
   if (mapState.redoStack.length === 0) return;
+  if (mapSelection) {
+    mapSelection = null;
+    isMapSelecting = false;
+    isMapMovingSelection = false;
+    stopMapSelectionPulse();
+    if (mapCanvas) mapCanvas.style.cursor = 'crosshair';
+  }
   mapState.undoStack.push({
     width: mapState.width,
     height: mapState.height,
@@ -791,7 +1056,7 @@ function autoSaveMap() {
       name: mapName,
       width: mapState.width,
       height: mapState.height,
-      grid: mapState.grid,
+      grid: getCompositeMapGrid(),
       objectsCode: document.getElementById('objectsInputText').value
     };
     localStorage.setItem('psme_autosave', JSON.stringify(data));
@@ -931,6 +1196,31 @@ function loadSelectedMapState(key) {
   } catch (err) {
     showMapToast('Error loading map snapshot.');
   }
+}
+
+function deleteMapSelection() {
+  if (!mapSelection) return;
+  if (!mapSelection.lifted) {
+    pushMapUndoState();
+    for (let dy = 0; dy < mapSelection.h; dy++) {
+      for (let dx = 0; dx < mapSelection.w; dx++) {
+        const tx = mapSelection.x + dx;
+        const ty = mapSelection.y + dy;
+        if (tx >= 0 && tx < mapState.width && ty >= 0 && ty < mapState.height) {
+          mapState.grid[ty][tx] = '.';
+        }
+      }
+    }
+  }
+  mapSelection = null;
+  isMapSelecting = false;
+  isMapMovingSelection = false;
+  stopMapSelectionPulse();
+  if (mapCanvas) mapCanvas.style.cursor = 'crosshair';
+  renderMapCanvas();
+  updatePSLevelOutput();
+  autoSaveMap();
+  showMapToast('Selection deleted');
 }
 
 function deleteSelectedMapState() {
@@ -1083,6 +1373,7 @@ function panMap(direction) {
 
 /* Map Transformation Actions */
 function shiftGrid(dir) {
+  if (mapSelection) commitMapSelection();
   pushMapUndoState();
   const w = mapState.width;
   const h = mapState.height;
@@ -1123,6 +1414,7 @@ function shiftGrid(dir) {
 }
 
 function flipGrid(dir) {
+  if (mapSelection) commitMapSelection();
   pushMapUndoState();
   const h = mapState.height;
 
@@ -1140,6 +1432,7 @@ function flipGrid(dir) {
 }
 
 function rotate90() {
+  if (mapSelection) commitMapSelection();
   pushMapUndoState();
   const oldW = mapState.width;
   const oldH = mapState.height;
@@ -1170,6 +1463,7 @@ function rotate90() {
 }
 
 function growX() {
+  if (mapSelection) commitMapSelection();
   pushMapUndoState();
   const w = mapState.width;
   const h = mapState.height;
@@ -1188,6 +1482,7 @@ function growX() {
 }
 
 function growY() {
+  if (mapSelection) commitMapSelection();
   pushMapUndoState();
   const w = mapState.width;
   const h = mapState.height;
@@ -1206,6 +1501,7 @@ function growY() {
 }
 
 function shrinkX() {
+  if (mapSelection) commitMapSelection();
   pushMapUndoState();
   const w = mapState.width;
   const h = mapState.height;
@@ -1226,6 +1522,7 @@ function shrinkX() {
 }
 
 function shrinkY() {
+  if (mapSelection) commitMapSelection();
   pushMapUndoState();
   const w = mapState.width;
   const h = mapState.height;
@@ -1243,4 +1540,24 @@ function shrinkY() {
   renderMapCanvas();
   updatePSLevelOutput();
   autoSaveMap();
+}
+
+function startMapSelectionPulse() {
+  if (mapSelectionAnimFrame) return;
+  const loop = () => {
+    if (!mapSelection) {
+      mapSelectionAnimFrame = null;
+      return;
+    }
+    renderMapCanvas();
+    mapSelectionAnimFrame = requestAnimationFrame(loop);
+  };
+  mapSelectionAnimFrame = requestAnimationFrame(loop);
+}
+
+function stopMapSelectionPulse() {
+  if (mapSelectionAnimFrame) {
+    cancelAnimationFrame(mapSelectionAnimFrame);
+    mapSelectionAnimFrame = null;
+  }
 }

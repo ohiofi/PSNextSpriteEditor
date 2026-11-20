@@ -142,37 +142,47 @@
   <div class="card-header"><i class="fa-solid fa-paint-brush text-success me-2"></i>Tools</div>
   <div class="card-body p-2 p-xl-3">
    <div class="d-grid gap-2">
-                            <div class="btn-group w-100" role="group">
-                                <button class="btn btn-outline-secondary tool-btn active w-50" id="toolPencil"
-                                    onclick="setTool('draw')">
-                                    <i class="fa-solid fa-pencil"></i>
-                                    <span class="tool-label">[D]raw</span>
-                                </button>
-                                <button class="btn btn-outline-secondary tool-btn w-50" id="toolEraser"
-                                    onclick="setTool('erase')">
-                                    <i class="fa-solid fa-eraser"></i>
-                                    <span class="tool-label">[E]rase</span>
-                                </button>
-                            </div>
-                            <!-- Row 2: Fill, Brush & Size -->
-                            <div class="input-group w-100">
-                                <button class="btn btn-outline-secondary tool-btn w-50" id="toolFill"
-                                    onclick="setTool('fill')">
-                                    <i class="fa-solid fa-fill-drip"></i>
-                                    <span class="tool-label">[F]ill</span>
-                                </button>
-                                <button class="btn btn-outline-secondary tool-btn flex-grow-1" id="toolBrush"
-                                    onclick="setTool('brush')">
-                                    <i class="fa-solid fa-paint-brush"></i>
-                                    <span class="tool-label">[B]rush</span>
-                                </button>
-                                <input type="number" id="brushSizeInput"
-                                    class="form-control bg-dark text-white border-secondary text-left fw-bold px-1"
-                                    style="max-width: 52px" value="2" min="1" max="16"
-                                    oninput="updateBrushSize(this.value)" />
-                            </div>
+                            <!-- Row 1: Draw & Erase -->
+      <div class="btn-group w-100" role="group">
+        <button class="btn btn-outline-secondary tool-btn active w-50" id="toolPencil"
+          onclick="setMapTool('draw')">
+          <i class="fa-solid fa-pencil"></i>
+          <span class="tool-label">[D]raw</span>
+        </button>
+        <button class="btn btn-outline-secondary tool-btn w-50" id="toolEraser"
+          onclick="setMapTool('erase')">
+          <i class="fa-solid fa-eraser"></i>
+          <span class="tool-label">[E]rase</span>
+        </button>
+      </div>
+                            <!-- Row 2: Fill & Select -->
+      <div class="btn-group w-100" role="group">
+        <button class="btn btn-outline-secondary tool-btn w-50" id="toolFill"
+          onclick="setMapTool('fill')">
+          <i class="fa-solid fa-fill-drip"></i>
+          <span class="tool-label">[F]ill</span>
+        </button>
+        <button class="btn btn-outline-secondary tool-btn w-50" id="toolSelect"
+          onclick="setMapTool('select')">
+          <i class="fa-solid fa-vector-square"></i>
+          <span class="tool-label">[S]elect</span>
+        </button>
+      </div>
 
-                        </div>
+      <!-- Row 3: Brush & Size -->
+      <div class="input-group w-100">
+        <button class="btn btn-outline-secondary tool-btn flex-grow-1" id="toolBrush"
+          onclick="setMapTool('brush')">
+          <i class="fa-solid fa-paint-brush"></i>
+          <span class="tool-label">[B]rush</span>
+        </button>
+        <input type="number" id="brushSizeInput"
+          class="form-control bg-dark text-white border-secondary text-center fw-bold px-1"
+          style="max-width: 60px;" value="2" min="1" max="16"
+          oninput="updateMapBrushSize(this.value)" />
+      </div>
+
+    </div>
   </div>
 </div>
 
@@ -466,8 +476,16 @@
                 <td>Fill Tool</td>
               </tr>
               <tr>
-                <td><kbd>P</kbd></td>
-                <td>Pick / Eyedropper Tool</td>
+                <td><kbd>S</kbd></td>
+                <td>Select Tool</td>
+              </tr>
+              <tr>
+                <td><kbd>Enter</kbd> / <kbd>Esc</kbd></td>
+                <td>Commit / Deselect Selection</td>
+              </tr>
+              <tr>
+                <td><kbd>Del</kbd></td>
+                <td>Delete Selected Tiles</td>
               </tr>
               <tr>
                 <td><kbd>B</kbd></td>

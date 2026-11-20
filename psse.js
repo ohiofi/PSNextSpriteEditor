@@ -40,6 +40,13 @@ let state = {
 /* Mouse / Drag state */
 let isMouseDown = false;
 let lastPoint = null;
+/* Selection Tool State */
+let selection = null; // { x, y, w, h, pixels: [], lifted: boolean }
+let isSelecting = false;
+let isMovingSelection = false;
+let selectStart = null;
+let dragOffset = { x: 0, y: 0 };
+let selectionAnimFrame = null;
 
 /* Canvas references */
 let editorCanvas, editorCtx;
@@ -92,6 +99,16 @@ function initPixelGrid(w, h) {
   document.getElementById('gridDimBadge').innerText = `${w} x ${h}`;
 }
 
+function isPointInSelection(x, y) {
+  if (!selection) return false;
+  return (
+    x >= selection.x &&
+    x < selection.x + selection.w &&
+    y >= selection.y &&
+    y < selection.y + selection.h
+  );
+}
+
 /* Rendering Functions */
 function renderAll() {
   renderEditorCanvas();
@@ -101,7 +118,7 @@ function renderAll() {
 
 /* Render Editor Canvas Grid */
 function renderEditorCanvas() {
-  const maxCanvasDisplaySize = 360; // Max visual CSS dimension
+  const maxCanvasDisplaySize = 360;
   const cellSize = Math.max(8, Math.floor(maxCanvasDisplaySize / Math.max(state.width, state.height)));
 
   editorCanvas.width = state.width * cellSize;
@@ -109,7 +126,7 @@ function renderEditorCanvas() {
 
   editorCtx.clearRect(0, 0, editorCanvas.width, editorCanvas.height);
 
-  // Draw Pixels
+  // 1. Draw Base Grid Pixels
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
       const colorIdx = state.pixels[x + y * state.width];
@@ -120,7 +137,23 @@ function renderEditorCanvas() {
     }
   }
 
-  // Draw Grid Overlay Lines
+  // 2. Draw Floating Selection Pixels (if lifted)
+  if (selection && selection.lifted) {
+    for (let dy = 0; dy < selection.h; dy++) {
+      for (let dx = 0; dx < selection.w; dx++) {
+        const colorIdx = selection.pixels[dx + dy * selection.w];
+        const tx = selection.x + dx;
+        const ty = selection.y + dy;
+        if (colorIdx >= 0 && colorIdx < state.palette.length &&
+            tx >= 0 && tx < state.width && ty >= 0 && ty < state.height) {
+          editorCtx.fillStyle = state.palette[colorIdx];
+          editorCtx.fillRect(tx * cellSize, ty * cellSize, cellSize, cellSize);
+        }
+      }
+    }
+  }
+
+  // 3. Draw Grid Overlay Lines
   const showGrid = document.getElementById('toggleGridLines').checked;
   if (showGrid && cellSize >= 4) {
     editorCtx.strokeStyle = 'rgba(128, 128, 128, 0.5)';
@@ -147,7 +180,64 @@ function renderEditorCanvas() {
     editorCtx.moveTo(0, editorCanvas.height - 0.5);
     editorCtx.lineTo(editorCanvas.width - 0.5, editorCanvas.height - 0.5);
     editorCtx.stroke();
+  }
 
+  // 4. Draw Selection Marquee & Pulsing Glow
+  if (selection) {
+    const sx = selection.x * cellSize;
+    const sy = selection.y * cellSize;
+    const sw = selection.w * cellSize;
+    const sh = selection.h * cellSize;
+
+    // Smooth 0..1 oscillation for pulsing effect
+    const pulse = isSelecting ? 0.5 : (Math.sin(performance.now() / 180) * 0.5 + 0.5);
+
+    editorCtx.save();
+
+    if (!isSelecting) {
+      // Pulse glow on each selected non-transparent pixel
+      let hasColoredPixel = false;
+      for (let dy = 0; dy < selection.h; dy++) {
+        for (let dx = 0; dx < selection.w; dx++) {
+          const tx = selection.x + dx;
+          const ty = selection.y + dy;
+          if (tx < 0 || tx >= state.width || ty < 0 || ty >= state.height) continue;
+
+          const val = selection.lifted
+            ? selection.pixels[dx + dy * selection.w]
+            : state.pixels[tx + ty * state.width];
+
+          if (val >= 0) {
+            hasColoredPixel = true;
+            editorCtx.fillStyle = `rgba(255, 255, 255, ${0.12 + 0.32 * pulse})`;
+            editorCtx.fillRect(tx * cellSize, ty * cellSize, cellSize, cellSize);
+          }
+        }
+      }
+
+      // Fallback tint if the selected region is completely empty
+      if (!hasColoredPixel) {
+        editorCtx.fillStyle = `rgba(13, 202, 240, ${0.1 + 0.2 * pulse})`;
+        editorCtx.fillRect(sx, sy, sw, sh);
+      }
+
+      // Outer luminous glow around the selection box
+      editorCtx.shadowColor = `rgba(13, 202, 240, ${0.55 + 0.45 * pulse})`;
+      editorCtx.shadowBlur = 6 + 10 * pulse;
+    }
+
+    // Crisp marching-ants dashed outline
+    editorCtx.lineWidth = 2;
+    editorCtx.setLineDash([5, 4]);
+    editorCtx.lineDashOffset = isSelecting ? 0 : -(performance.now() / 50) % 9;
+    editorCtx.strokeStyle = '#ffffff';
+    editorCtx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
+
+    editorCtx.lineDashOffset = isSelecting ? 4.5 : (-(performance.now() / 50) + 4.5) % 9;
+    editorCtx.strokeStyle = '#0dcaf0';
+    editorCtx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
+
+    editorCtx.restore();
   }
 }
 
@@ -156,6 +246,7 @@ function renderPreviewCanvas() {
   const isWallpaper = state.isWallpaper || false;
   const tilesX = isWallpaper ? 3 : 1;
   const tilesY = isWallpaper ? 3 : 1;
+  const displayPixels = getCompositePixels();
 
   previewCanvas.width = state.width * scale * tilesX;
   previewCanvas.height = state.height * scale * tilesY;
@@ -169,7 +260,7 @@ function renderPreviewCanvas() {
 
       for (let y = 0; y < state.height; y++) {
         for (let x = 0; x < state.width; x++) {
-          const colorIdx = state.pixels[x + y * state.width];
+          const colorIdx = displayPixels[x + y * state.width];
           if (colorIdx >= 0 && colorIdx < state.palette.length) {
             previewCtx.fillStyle = state.palette[colorIdx];
             previewCtx.fillRect(offsetX + x * scale, offsetY + y * scale, scale, scale);
@@ -227,7 +318,7 @@ function selectColor(index) {
   if (index === -1) {
     setTool('erase');
   } else {
-    if (state.activeTool === 'erase') {
+    if (state.activeTool === 'erase' || state.activeTool === 'select') {
       setTool('draw');
     }
   }
@@ -258,6 +349,8 @@ function deleteColorSlot(idx) {
     showToast('Palette must keep at least 1 color slot!');
     return;
   }
+
+  if (selection) commitSelection();
 
   pushUndoState();
   state.palette.splice(idx, 1);
@@ -306,18 +399,25 @@ function getIndexForSymbol(sym) {
 }
 
 function setTool(toolName) {
+  if (toolName !== 'select' && selection) {
+    commitSelection();
+  }
   state.activeTool = toolName;
   document.querySelectorAll('.tool-btn').forEach(btn => btn.classList.remove('active'));
 
-  if (toolName === 'draw') document.getElementById('toolPencil').classList.add('active');
-  if (toolName === 'brush') document.getElementById('toolBrush').classList.add('active');
+  if (toolName === 'draw') document.getElementById('toolPencil')?.classList.add('active');
+  if (toolName === 'brush') document.getElementById('toolBrush')?.classList.add('active');
   if (toolName === 'erase') {
-    document.getElementById('toolEraser').classList.add('active');
+    document.getElementById('toolEraser')?.classList.add('active');
     state.activeColorIndex = -1;
   }
-  if (toolName === 'fill') document.getElementById('toolFill').classList.add('active');
-  if (toolName === 'pick') document.getElementById('toolEyedropper').classList.add('active');
+  if (toolName === 'fill') document.getElementById('toolFill')?.classList.add('active');
+  if (toolName === 'pick') document.getElementById('toolEyedropper')?.classList.add('active');
+  if (toolName === 'select') document.getElementById('toolSelect')?.classList.add('active');
 
+  if (editorCanvas) {
+    editorCanvas.style.cursor = 'crosshair';
+  }
   renderPaletteUI();
 }
 
@@ -350,28 +450,117 @@ function getGridCoords(e) {
   return null;
 }
 
+function getGridCoordsClamped(e) {
+  const rect = editorCanvas.getBoundingClientRect();
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+  const cellW = rect.width / state.width;
+  const cellH = rect.height / state.height;
+
+  const rawX = Math.floor((clientX - rect.left) / cellW);
+  const rawY = Math.floor((clientY - rect.top) / cellH);
+
+  return {
+    x: Math.max(0, Math.min(state.width - 1, rawX)),
+    y: Math.max(0, Math.min(state.height - 1, rawY))
+  };
+}
+
 function handlePointerStart(e) {
   if (e.type === 'touchstart') e.preventDefault();
   const pt = getGridCoords(e);
   if (!pt) return;
+
+  if (state.activeTool === 'select') {
+    isMouseDown = true;
+
+    // 1. Clicked inside existing selection -> start dragging selected pixels
+    if (selection && isPointInSelection(pt.x, pt.y)) {
+      isMovingSelection = true;
+      dragOffset = { x: pt.x - selection.x, y: pt.y - selection.y };
+
+      // Lift pixels from base grid on first drag so Undo restores original state cleanly
+      if (!selection.lifted) {
+        pushUndoState();
+        const liftedPixels = new Array(selection.w * selection.h).fill(-1);
+        for (let dy = 0; dy < selection.h; dy++) {
+          for (let dx = 0; dx < selection.w; dx++) {
+            const gx = selection.x + dx;
+            const gy = selection.y + dy;
+            liftedPixels[dx + dy * selection.w] = state.pixels[gx + gy * state.width];
+            state.pixels[gx + gy * state.width] = -1;
+          }
+        }
+        selection.pixels = liftedPixels;
+        selection.lifted = true;
+      }
+      editorCanvas.style.cursor = 'grabbing';
+      return;
+    }
+
+    // 2. Clicked outside existing selection -> commit previous selection and start new marquee box
+    if (selection) {
+      commitSelection();
+    }
+
+    isSelecting = true;
+    selectStart = { x: pt.x, y: pt.y };
+    selection = { x: pt.x, y: pt.y, w: 1, h: 1, pixels: [], lifted: false };
+    renderEditorCanvas();
+    return;
+  }
 
   isMouseDown = true;
   lastPoint = pt;
 
   pushUndoState();
   applyTool(pt.x, pt.y);
-
 }
 
 function handlePointerMove(e) {
   if (e.type === 'touchmove') e.preventDefault();
   const pt = getGridCoords(e);
+
   if (pt) {
-    document.getElementById('coordInfo').innerHTML = `<i class="fa-solid fa-location-crosshairs me-1"></i> X: ${pt.x + 1}, Y: ${pt.y + 1}`;
+    document.getElementById('coordInfo').innerHTML =
+      `<i class="fa-solid fa-location-crosshairs me-1"></i> X: ${pt.x + 1}, Y: ${pt.y + 1}`;
+
+    // Update hover cursor when hovering over an active selection
+    if (state.activeTool === 'select' && !isMouseDown) {
+      editorCanvas.style.cursor = isPointInSelection(pt.x, pt.y) ? 'move' : 'crosshair';
+    }
   }
 
-  if (!isMouseDown || !pt) return;
+  if (!isMouseDown) return;
 
+  if (state.activeTool === 'select') {
+    const clampedPt = getGridCoordsClamped(e);
+
+    if (isSelecting && selectStart) {
+      const minX = Math.min(selectStart.x, clampedPt.x);
+      const maxX = Math.max(selectStart.x, clampedPt.x);
+      const minY = Math.min(selectStart.y, clampedPt.y);
+      const maxY = Math.max(selectStart.y, clampedPt.y);
+
+      selection.x = minX;
+      selection.y = minY;
+      selection.w = maxX - minX + 1;
+      selection.h = maxY - minY + 1;
+      renderEditorCanvas();
+    } else if (isMovingSelection && selection) {
+      const newX = clampedPt.x - dragOffset.x;
+      const newY = clampedPt.y - dragOffset.y;
+
+      // Keep at least 1 pixel of the selection inside the canvas bounds
+      selection.x = Math.max(-(selection.w - 1), Math.min(state.width - 1, newX));
+      selection.y = Math.max(-(selection.h - 1), Math.min(state.height - 1, newY));
+      renderAll();
+    }
+    return;
+  }
+
+  if (!pt) return;
   if (!lastPoint || lastPoint.x !== pt.x || lastPoint.y !== pt.y) {
     lastPoint = pt;
     applyTool(pt.x, pt.y);
@@ -379,6 +568,20 @@ function handlePointerMove(e) {
 }
 
 function handlePointerEnd() {
+  if (state.activeTool === 'select' && isMouseDown) {
+    if (isSelecting) {
+      isSelecting = false;
+      selectStart = null;
+      startSelectionPulse(); // Begin glowing/pulsing once released
+      renderEditorCanvas();
+    } else if (isMovingSelection) {
+      isMovingSelection = false;
+      editorCanvas.style.cursor = 'move';
+      renderAll();
+      autoSave();
+    }
+  }
+
   isMouseDown = false;
   lastPoint = null;
 }
@@ -447,6 +650,7 @@ function applyGridSize() {
   const newH = parseInt(document.getElementById('gridHeight').value) || 5;
 
   if (newW === state.width && newH === state.height) return;
+  if (selection) commitSelection();
 
   pushUndoState();
 
@@ -477,6 +681,13 @@ function setQuickSize(w, h) {
 }
 
 function clearGrid() {
+  if (selection) {
+    selection = null;
+    isSelecting = false;
+    isMovingSelection = false;
+    stopSelectionPulse();
+    if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+  }
   pushUndoState();
   state.pixels.fill(-1);
   renderAll();
@@ -485,6 +696,7 @@ function clearGrid() {
 
 /* Transformation Actions */
 function shiftGrid(dir) {
+  if (selection) commitSelection();
   pushUndoState();
   const w = state.width;
   const h = state.height;
@@ -522,6 +734,7 @@ function shiftGrid(dir) {
 }
 
 function flipGrid(dir) {
+  if (selection) commitSelection();
   pushUndoState();
   const w = state.width;
   const h = state.height;
@@ -553,6 +766,7 @@ function flipGrid(dir) {
 }
 
 function rotate90() {
+  if (selection) commitSelection();
   pushUndoState();
   const oldW = state.width;
   const oldH = state.height;
@@ -582,6 +796,7 @@ function rotate90() {
 }
 
 function growX() {
+  if (selection) commitSelection();
   pushUndoState();
   const newPixels = new Array(state.width * state.height).fill(-1);
   for (let y = 0; y < state.height; y++) {
@@ -597,6 +812,7 @@ function growX() {
 }
 
 function growY() {
+  if (selection) commitSelection();
   pushUndoState();
   const newPixels = new Array(state.width * state.height).fill(-1);
   for (let y = 0; y < state.height / 2; y++) {
@@ -612,6 +828,7 @@ function growY() {
 }
 
 function shrinkX() {
+  if (selection) commitSelection();
   pushUndoState();
   const newPixels = new Array(state.width * state.height).fill(-1);
   for (let y = 0; y < state.height; y++) {
@@ -626,6 +843,7 @@ function shrinkX() {
 }
 
 function shrinkY() {
+  if (selection) commitSelection();
   pushUndoState();
   const newPixels = new Array(state.width * state.height).fill(-1);
   for (let y = 0; y < state.height; y += 2) {
@@ -654,6 +872,13 @@ function pushUndoState() {
 
 function undo() {
   if (state.undoStack.length === 0) return;
+  if (selection) {
+    selection = null;
+    isSelecting = false;
+    isMovingSelection = false;
+    stopSelectionPulse();
+    if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+  }
   state.redoStack.push({
     width: state.width,
     height: state.height,
@@ -679,6 +904,13 @@ function undo() {
 
 function redo() {
   if (state.redoStack.length === 0) return;
+  if (selection) {
+    selection = null;
+    isSelecting = false;
+    isMovingSelection = false;
+    stopSelectionPulse();
+    if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+  }
   state.undoStack.push({
     width: state.width,
     height: state.height,
@@ -753,24 +985,7 @@ function toggleWallpaperMode(enabled) {
 //   }
 // }
 
-/* PuzzleScript Code Output & Parser */
-function updatePuzzleScriptOutput() {
-  const name = document.getElementById('spriteNameInput').value.trim() || 'SPRITE';
-  const colorsLine = state.palette.join(' ');
 
-  let gridLines = [];
-  for (let y = 0; y < state.height; y++) {
-    let rowStr = '';
-    for (let x = 0; x < state.width; x++) {
-      const colorIdx = state.pixels[x + y * state.width];
-      rowStr += getSymbolForIndex(colorIdx);
-    }
-    gridLines.push(rowStr);
-  }
-
-  const code = `${name}\n${colorsLine}\n${gridLines.join('\n')}`;
-  document.getElementById('psCodeOutput').value = code;
-}
 
 function copyPuzzleScriptCode() {
   const text = document.getElementById('psCodeOutput').value;
@@ -929,10 +1144,11 @@ function exportPNG() {
 
   const ctx = exportCanvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
+  const pixels = getCompositePixels();
 
   for (let y = 0; y < state.height; y++) {
     for (let x = 0; x < state.width; x++) {
-      const colorIdx = state.pixels[x + y * state.width];
+      const colorIdx = pixels[x + y * state.width];
       if (colorIdx >= 0 && colorIdx < state.palette.length) {
         ctx.fillStyle = state.palette[colorIdx];
         ctx.fillRect(x * scale, y * scale, scale, scale);
@@ -948,6 +1164,7 @@ function exportPNG() {
 
   showToast('Exported sprite PNG!');
 }
+
 
 /* Save / Load JSON State */
 function saveJSONSession() {
@@ -1029,6 +1246,14 @@ function handleKeyDown(e) {
     setTool('fill');
   } else if (key === 'p') {
     setTool('pick');
+  } else if (key === 's') {
+  setTool('select');
+  } else if ((key === 'escape' || key === 'enter') && selection) {
+    e.preventDefault();
+    commitSelection();
+  } else if ((key === 'delete' || key === 'backspace') && selection) {
+    e.preventDefault();
+    deleteSelection();
   }
 }
 
@@ -1080,12 +1305,13 @@ window.addEventListener('DOMContentLoaded', () => {
 function updatePuzzleScriptOutput() {
   const name = document.getElementById('spriteNameInput').value.trim() || 'SPRITE';
   const colorsLine = state.palette.join(' ');
+  const pixels = getCompositePixels();
 
   let gridLines = [];
   for (let y = 0; y < state.height; y++) {
     let rowStr = '';
     for (let x = 0; x < state.width; x++) {
-      const colorIdx = state.pixels[x + y * state.width];
+      const colorIdx = pixels[x + y * state.width];
       rowStr += getSymbolForIndex(colorIdx);
     }
     gridLines.push(rowStr);
@@ -1093,9 +1319,6 @@ function updatePuzzleScriptOutput() {
 
   const code = `${name}\n${colorsLine}\n${gridLines.join('\n')}`;
   document.getElementById('psCodeOutput').value = code;
-
-  // Auto save current session state
-  //   autoSave();
 }
 
 /* Toast Helper */
@@ -1113,7 +1336,7 @@ function getSerializedState() {
     width: state.width,
     height: state.height,
     palette: [...state.palette],
-    pixels: [...state.pixels],
+    pixels: getCompositePixels(),
     timestamp: new Date().toISOString()
   };
 }
@@ -1290,4 +1513,82 @@ function deleteSelectedState() {
   }
 
   refreshSavedStatesDropdown();
+}
+
+
+function startSelectionPulse() {
+  if (selectionAnimFrame) return;
+  const loop = () => {
+    if (!selection) {
+      selectionAnimFrame = null;
+      return;
+    }
+    renderEditorCanvas();
+    selectionAnimFrame = requestAnimationFrame(loop);
+  };
+  selectionAnimFrame = requestAnimationFrame(loop);
+}
+
+function stopSelectionPulse() {
+  if (selectionAnimFrame) {
+    cancelAnimationFrame(selectionAnimFrame);
+    selectionAnimFrame = null;
+  }
+}
+
+/* Returns pixels with any floating selection composited on top */
+function getCompositePixels() {
+  const result = [...state.pixels];
+  if (selection && selection.lifted) {
+    for (let dy = 0; dy < selection.h; dy++) {
+      for (let dx = 0; dx < selection.w; dx++) {
+        const val = selection.pixels[dx + dy * selection.w];
+        const tx = selection.x + dx;
+        const ty = selection.y + dy;
+        if (val >= 0 && tx >= 0 && tx < state.width && ty >= 0 && ty < state.height) {
+          result[tx + ty * state.width] = val;
+        }
+      }
+    }
+  }
+  return result;
+}
+
+/* Commits floating pixels back onto state.pixels and clears selection */
+function commitSelection() {
+  if (!selection) return;
+  if (selection.lifted) {
+    state.pixels = getCompositePixels();
+    autoSave();
+  }
+  selection = null;
+  isSelecting = false;
+  isMovingSelection = false;
+  stopSelectionPulse();
+  if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+  renderAll();
+}
+
+function deleteSelection() {
+  if (!selection) return;
+  if (!selection.lifted) {
+    pushUndoState();
+    for (let dy = 0; dy < selection.h; dy++) {
+      for (let dx = 0; dx < selection.w; dx++) {
+        const tx = selection.x + dx;
+        const ty = selection.y + dy;
+        if (tx >= 0 && tx < state.width && ty >= 0 && ty < state.height) {
+          state.pixels[tx + ty * state.width] = -1;
+        }
+      }
+    }
+  }
+  selection = null;
+  isSelecting = false;
+  isMovingSelection = false;
+  stopSelectionPulse();
+  if (editorCanvas) editorCanvas.style.cursor = 'crosshair';
+  renderAll();
+  autoSave();
+  showToast('Selection deleted');
 }
