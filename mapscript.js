@@ -106,7 +106,8 @@ function parsePuzzleScriptObjectsAndLegend(rawText) {
 
   let mode = 'NONE';
   let parsedObjects = {};
-  let rawLegend = {}; // Unfiltered symbol -> definition mapping
+  let parsedObjectsLower = {}; // Case-insensitive lookup map
+  let rawLegend = {};
   let rawLegendOrder = [];
 
   let currentObj = null;
@@ -118,24 +119,37 @@ function parsePuzzleScriptObjectsAndLegend(rawText) {
     if (!line || line.startsWith('(') || line.startsWith('//')) {
       if (currentObj) {
         parsedObjects[currentObj.name] = currentObj;
+        parsedObjectsLower[currentObj.name.toLowerCase()] = currentObj;
         currentObj = null;
       }
       continue;
     }
 
     const upper = line.toUpperCase();
-    if (upper.includes('OBJECTS')) {
-      if (currentObj) { parsedObjects[currentObj.name] = currentObj; currentObj = null; }
+    if (upper === 'OBJECTS' || upper.startsWith('OBJECTS ')) {
+      if (currentObj) {
+        parsedObjects[currentObj.name] = currentObj;
+        parsedObjectsLower[currentObj.name.toLowerCase()] = currentObj;
+        currentObj = null;
+      }
       mode = 'OBJECTS';
       continue;
     }
-    if (upper.includes('LEGEND')) {
-      if (currentObj) { parsedObjects[currentObj.name] = currentObj; currentObj = null; }
+    if (upper === 'LEGEND' || upper.startsWith('LEGEND ')) {
+      if (currentObj) {
+        parsedObjects[currentObj.name] = currentObj;
+        parsedObjectsLower[currentObj.name.toLowerCase()] = currentObj;
+        currentObj = null;
+      }
       mode = 'LEGEND';
       continue;
     }
-    if (upper.includes('SOUNDS') || upper.includes('COLLISIONLAYERS') || upper.includes('RULES') || upper.includes('LEVELS')) {
-      if (currentObj) { parsedObjects[currentObj.name] = currentObj; currentObj = null; }
+    if (['SOUNDS', 'COLLISIONLAYERS', 'RULES', 'WINCONDITIONS', 'LEVELS'].includes(upper)) {
+      if (currentObj) {
+        parsedObjects[currentObj.name] = currentObj;
+        parsedObjectsLower[currentObj.name.toLowerCase()] = currentObj;
+        currentObj = null;
+      }
       mode = 'OTHER';
       continue;
     }
@@ -158,6 +172,7 @@ function parsePuzzleScriptObjectsAndLegend(rawText) {
       } else {
         if (currentObj) {
           parsedObjects[currentObj.name] = currentObj;
+          parsedObjectsLower[currentObj.name.toLowerCase()] = currentObj;
         }
 
         const nameParts = line.split(/\s+/);
@@ -182,11 +197,10 @@ function parsePuzzleScriptObjectsAndLegend(rawText) {
         }
       }
     } else if (mode === 'LEGEND') {
-      // LEGEND Section Parsing
       if (line.includes('=')) {
-        const parts = line.split('=').map(s => s.trim());
-        const key = parts[0];
-        const valStr = parts[1];
+        const eqIdx = line.indexOf('=');
+        const key = line.slice(0, eqIdx).trim();
+        const valStr = line.slice(eqIdx + 1).trim();
 
         rawLegend[key] = valStr;
         if (!rawLegendOrder.includes(key)) rawLegendOrder.push(key);
@@ -196,14 +210,10 @@ function parsePuzzleScriptObjectsAndLegend(rawText) {
 
   if (currentObj) {
     parsedObjects[currentObj.name] = currentObj;
+    parsedObjectsLower[currentObj.name.toLowerCase()] = currentObj;
   }
 
-  // -------------------------------------------------------------
-  // FILTER RULES FOR PALETTE:
-  // 1.) Must be listed in BOTH Object section and Legend section.
-  // 2.) Must NOT be defined with the keyword "or".
-  // 3.) Must be defined with a single-character shortcut (key.length === 1).
-  // -------------------------------------------------------------
+  // Case-insensitive filtering & canonical name resolution
   let filteredLegend = {};
   let filteredOrder = [];
 
@@ -211,15 +221,14 @@ function parsePuzzleScriptObjectsAndLegend(rawText) {
     if (key.length !== 1) return;
 
     const valStr = rawLegend[key];
-    if (!valStr) return;
-
-    if (/\bor\b/i.test(valStr)) return;
+    if (!valStr || /\bor\b/i.test(valStr)) return;
 
     const targetObjNames = valStr.split(/\s+and\s+/i).map(s => s.trim());
-    const allTargetsExistInObjects = targetObjNames.length > 0 && targetObjNames.every(name => Boolean(parsedObjects[name]));
+    const resolvedObjects = targetObjNames.map(name => parsedObjectsLower[name.toLowerCase()]);
 
-    if (allTargetsExistInObjects) {
-      filteredLegend[key] = targetObjNames;
+    if (resolvedObjects.length > 0 && resolvedObjects.every(Boolean)) {
+      // Store canonical object names from OBJECTS so thumbnails/canvas match cleanly
+      filteredLegend[key] = resolvedObjects.map(obj => obj.name);
       filteredOrder.push(key);
     }
   });
@@ -228,14 +237,11 @@ function parsePuzzleScriptObjectsAndLegend(rawText) {
   mapState.legend = filteredLegend;
   mapState.legendOrder = filteredOrder;
 
-  // Set default active symbol
   if (!filteredLegend[mapState.activeSymbol]) {
     mapState.activeSymbol = filteredOrder[0] || '';
   }
 
-  // Render the Palette UI automatically whenever parsing completes
   renderObjectsPaletteUI();
-
   return true;
 }
 
