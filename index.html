@@ -17,75 +17,79 @@
 
 <body class="" data-bs-theme="dark">
 
-	<!-- Header Navbar -->
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom border-secondary-subtle py-2">
-  <div class="container-fluid px-4">
+<!-- Header Navbar -->
+	<nav class="navbar navbar-expand-xl navbar-dark bg-dark border-bottom border-secondary-subtle py-2">
+		<div class="container-fluid px-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
 
-    <!-- Left: Brand Title & Tool Switcher -->
-    <div class="d-flex align-items-center gap-3">
-      <span class="navbar-brand d-flex align-items-center gap-2 fw-bold mb-0 fs-5">
-        PuzzleScript Powertools
-      </span>
+			<!-- Left: Brand Title & Tool Switcher -->
+			<div class="d-flex flex-wrap align-items-center gap-3">
+				<span class="navbar-brand d-flex align-items-center gap-2 fw-bold mb-0 fs-5 me-0">
+					PuzzleScript Powertools
+				</span>
 
-      <!-- Tool Switcher Buttons -->
-        <div class="btn-group btn-group-sm" role="group" aria-label="Tool Navigation">
-          <a href="index.html" class="btn btn-primary active text-light d-flex align-items-center gap-1">
-            <i class="fa-solid fa-puzzle-piece"></i> Sprite
-          </a>
-          <a href="mapeditor.html" class="btn btn-outline-success text-success d-flex align-items-center gap-1">
-            <i class="fa-solid fa-map"></i> Map
-          </a>
-          <a href="animationeditor.html" class="btn btn-outline-primary  text-primary d-flex align-items-center gap-1">
-            <i class="fa-solid fa-film"></i> Animation
-          </a>
-        </div>
-    </div>
+				<!-- Tool Switcher Buttons -->
+				<div class="btn-group btn-group-sm" role="group" aria-label="Tool Navigation">
+					<a href="index.html" class="btn btn-primary active text-light d-flex align-items-center gap-1 text-nowrap">
+						<i class="fa-solid fa-puzzle-piece"></i> Sprite
+					</a>
+					<a href="mapeditor.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
+						<i class="fa-solid fa-map"></i> Map
+					</a>
+					<a href="animationeditor.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
+						<i class="fa-solid fa-film"></i> Animation
+					</a>
+					<a href="coloreditor.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
+						<i class="fa-solid fa-droplet"></i> Color
+					</a>
+				</div>
+			</div>
 
-    <!-- Right: Unified Action Controls -->
-    <div class="d-flex align-items-center gap-2 ms-auto mt-2 mt-lg-0">
+			<!-- Right: Unified Action Controls -->
+			<div class="d-flex flex-wrap align-items-center gap-2 ms-xl-auto">
 
-      <!-- Save / Load Input Group -->
-      <div class="input-group input-group-sm" style="max-width: 260px;">
-        <button class="btn btn-outline-primary" onclick="saveCurrentStateManual()" title="Save current state to localStorage">
-          <i class="fa-solid fa-floppy-disk"></i>
-        </button>
-        <select id="savedStatesSelect" class="form-select" onchange="loadSelectedState(this.value)">
-          <option value="" disabled selected>-- load sprite --</option>
-        </select>
-        <button class="btn btn-outline-danger" type="button" onclick="deleteSelectedState()" title="Delete selected snapshot">
-          <i class="fa-solid fa-trash"></i>
-        </button>
-      </div>
+				<!-- Save / Load Input Group -->
+				<div class="input-group input-group-sm flex-nowrap" style="width: 240px;">
+					<button class="btn btn-outline-primary" onclick="saveCurrentStateManual()" title="Save current state to localStorage">
+						<i class="fa-solid fa-floppy-disk"></i>
+					</button>
+					<select id="savedStatesSelect" class="form-select text-truncate" onchange="loadSelectedState(this.value)">
+						<option value="" disabled selected>-- load sprite --</option>
+					</select>
+					<button class="btn btn-outline-danger" type="button" onclick="deleteSelectedState()" title="Delete selected snapshot">
+						<i class="fa-solid fa-trash"></i>
+					</button>
+				</div>
 
-      <!-- Vertical Divider -->
-      <div class="vr bg-secondary d-none d-lg-block mx-1"></div>
+				<!-- Vertical Divider -->
+				<div class="vr bg-secondary d-none d-xl-block mx-1"></div>
 
-      <!-- Undo / Redo -->
-      <div class="btn-group btn-group-sm" role="group">
-        <button class="btn btn-outline-secondary" onclick="undo()" id="btnUndo" title="Undo (Ctrl+Z)" disabled>
-          <i class="fa-solid fa-rotate-left"></i> Undo
-        </button>
-        <button class="btn btn-outline-secondary" onclick="redo()" id="btnRedo" title="Redo (Ctrl+Y)" disabled>
-          <i class="fa-solid fa-rotate-right"></i> Redo
-        </button>
-      </div>
+				<!-- Undo / Redo -->
+				<div class="btn-group btn-group-sm" role="group">
+					<button class="btn btn-outline-secondary text-nowrap" onclick="undo()" id="btnUndo" title="Undo (Ctrl+Z)" disabled>
+						<i class="fa-solid fa-rotate-left"></i> Undo
+					</button>
+					<button class="btn btn-outline-secondary text-nowrap" onclick="redo()" id="btnRedo" title="Redo (Ctrl+Y)" disabled>
+						<i class="fa-solid fa-rotate-right"></i> Redo
+					</button>
+				</div>
 
-      <!-- Action Buttons -->
-      <button class="btn btn-outline-danger" onclick="clearGrid()" title="Clear Grid">
-        <i class="fa-solid fa-file-circle-plus me-1"></i> New
-      </button>
+				<!-- Action Buttons -->
+				<button class="btn btn-outline-danger btn-sm text-nowrap" onclick="clearGrid()" title="Clear Grid">
+					<i class="fa-solid fa-file-circle-plus me-1"></i> New
+				</button>
 
-      <button class="btn btn-outline-info" data-bs-toggle="modal" data-bs-target="#helpModal" title="Keyboard Shortcuts">
-        <i class="fa-solid fa-keyboard me-1"></i> Keys
-      </button>
+				<button class="btn btn-outline-info btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#helpModal" title="Keyboard Shortcuts">
+					<i class="fa-solid fa-keyboard me-1"></i> Keys
+				</button>
 
-      <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#importModal" title="Import Sprite Code">
-        <i class="fa-solid fa-file-import me-1"></i> Import
-      </button>
+				<button class="btn btn-outline-primary btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#importModal" title="Import Sprite Code">
+					<i class="fa-solid fa-file-import me-1"></i> Import
+				</button>
 
-    </div>
-  </div>
-</nav>
+			</div>
+		</div>
+	</nav>
+  
 
 
 

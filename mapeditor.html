@@ -21,75 +21,78 @@
 
 
   <!-- Header Navbar -->
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom border-secondary-subtle py-2">
-  <div class="container-fluid px-4">
+<!-- Header Navbar -->
+  <nav class="navbar navbar-expand-xl navbar-dark bg-dark border-bottom border-secondary-subtle py-2">
+    <div class="container-fluid px-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
 
-    <!-- Left: Brand Title & Tool Switcher -->
-    <div class="d-flex align-items-center gap-3">
-      <span class="navbar-brand d-flex align-items-center gap-2 fw-bold mb-0 fs-5">
-        PuzzleScript Powertools
-      </span>
+      <!-- Left: Brand Title & Tool Switcher -->
+      <div class="d-flex flex-wrap align-items-center gap-3">
+        <span class="navbar-brand d-flex align-items-center gap-2 fw-bold mb-0 fs-5 me-0">
+          PuzzleScript Powertools
+        </span>
 
-      <!-- Tool Switcher Buttons -->
+        <!-- Tool Switcher Buttons -->
         <div class="btn-group btn-group-sm" role="group" aria-label="Tool Navigation">
-          <a href="index.html" class="btn btn-outline-primary text-primary d-flex align-items-center gap-1">
+          <a href="index.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
             <i class="fa-solid fa-puzzle-piece"></i> Sprite
           </a>
-          <a href="mapeditor.html" class="btn btn-success text-light d-flex align-items-center gap-1">
+          <a href="mapeditor.html" class="btn btn-primary active text-light d-flex align-items-center gap-1 text-nowrap">
             <i class="fa-solid fa-map"></i> Map
           </a>
-          <a href="animationeditor.html" class="btn btn-outline-primary  text-primary d-flex align-items-center gap-1">
+          <a href="animationeditor.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
             <i class="fa-solid fa-film"></i> Animation
           </a>
+          <a href="coloreditor.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
+            <i class="fa-solid fa-droplet"></i> Color
+          </a>
         </div>
-    </div>
-
-    <!-- Right: Unified Action Controls -->
-    <div class="d-flex align-items-center gap-2 ms-auto mt-2 mt-lg-0">
-
-      <!-- Save / Load Input Group -->
-      <div class="input-group input-group-sm" style="max-width: 260px;">
-        <button class="btn btn-outline-primary" onclick="saveMapStateManual()" title="Save Map to localStorage">
-          <i class="fa-solid fa-floppy-disk"></i>
-        </button>
-        <select id="savedMapsSelect" class="form-select" onchange="loadSelectedMapState(this.value)">
-          <option value="" disabled selected>-- load map --</option>
-        </select>
-        <button class="btn btn-outline-danger" type="button" onclick="deleteSelectedMapState()" title="Delete Snapshot">
-          <i class="fa-solid fa-trash"></i>
-        </button>
       </div>
 
-      <!-- Vertical Divider -->
-      <div class="vr bg-secondary d-none d-lg-block mx-1"></div>
+      <!-- Right: Unified Action Controls -->
+      <div class="d-flex flex-wrap align-items-center gap-2 ms-xl-auto">
 
-      <!-- Undo / Redo -->
-      <div class="btn-group btn-group-sm" role="group">
-        <button class="btn btn-outline-secondary" onclick="undoMap()" id="btnMapUndo" title="Undo (Ctrl+Z)" disabled>
-          <i class="fa-solid fa-rotate-left"></i> Undo
+        <!-- Save / Load Input Group -->
+        <div class="input-group input-group-sm flex-nowrap" style="width: 240px;">
+          <button class="btn btn-outline-primary" onclick="saveMapStateManual()" title="Save Map to localStorage">
+            <i class="fa-solid fa-floppy-disk"></i>
+          </button>
+          <select id="savedMapsSelect" class="form-select text-truncate" onchange="loadSelectedMapState(this.value)">
+            <option value="" disabled selected>-- load map --</option>
+          </select>
+          <button class="btn btn-outline-danger" type="button" onclick="deleteSelectedMapState()" title="Delete Snapshot">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+
+        <!-- Vertical Divider -->
+        <div class="vr bg-secondary d-none d-xl-block mx-1"></div>
+
+        <!-- Undo / Redo -->
+        <div class="btn-group btn-group-sm" role="group">
+          <button class="btn btn-outline-secondary text-nowrap" onclick="undoMap()" id="btnMapUndo" title="Undo (Ctrl+Z)" disabled>
+            <i class="fa-solid fa-rotate-left"></i> Undo
+          </button>
+          <button class="btn btn-outline-secondary text-nowrap" onclick="redoMap()" id="btnMapRedo" title="Redo (Ctrl+Y)" disabled>
+            <i class="fa-solid fa-rotate-right"></i> Redo
+          </button>
+        </div>
+
+        <!-- Action Buttons -->
+        <button class="btn btn-outline-danger btn-sm text-nowrap" onclick="clearMapGrid()" title="Clear Grid">
+          <i class="fa-solid fa-file-circle-plus me-1"></i> New
         </button>
-        <button class="btn btn-outline-secondary" onclick="redoMap()" id="btnMapRedo" title="Redo (Ctrl+Y)" disabled>
-          <i class="fa-solid fa-rotate-right"></i> Redo
+
+        <button class="btn btn-outline-info btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#mapHelpModal" title="Keyboard Shortcuts">
+          <i class="fa-solid fa-keyboard me-1"></i> Keys
         </button>
+
+        <button class="btn btn-outline-primary btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#importLevelModal" title="Import Level Map">
+          <i class="fa-solid fa-file-import me-1"></i> Import
+        </button>
+
       </div>
-
-      <!-- Action Buttons -->
-      <button class="btn btn-outline-danger" onclick="clearMapGrid()" title="Clear Grid">
-        <i class="fa-solid fa-file-circle-plus me-1"></i> New
-      </button>
-
-      <button class="btn btn-outline-info" data-bs-toggle="modal" data-bs-target="#mapHelpModal" title="Keyboard Shortcuts">
-        <i class="fa-solid fa-keyboard me-1"></i> Keys
-      </button>
-
-
-      <button class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#importLevelModal" title="Import Level Map">
-        <i class="fa-solid fa-file-import me-1"></i> Import
-      </button>
-
     </div>
-  </div>
-</nav>
+  </nav>
 
 
 

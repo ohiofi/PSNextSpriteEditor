@@ -14,35 +14,39 @@
 
 <body class="pb-5">
     <!-- Header Navbar -->
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom border-secondary-subtle py-2">
-        <div class="container-fluid px-4">
+<!-- Header Navbar -->
+    <nav class="navbar navbar-expand-xl navbar-dark bg-dark border-bottom border-secondary-subtle py-2">
+        <div class="container-fluid px-4 d-flex flex-wrap align-items-center justify-content-between gap-2">
             <!-- Left: Brand Title & Tool Switcher -->
-            <div class="d-flex align-items-center gap-3">
-                <span class="navbar-brand d-flex align-items-center gap-2 fw-bold mb-0 fs-5">
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <span class="navbar-brand d-flex align-items-center gap-2 fw-bold mb-0 fs-5 me-0">
                     PuzzleScript Powertools
                 </span>
 
                 <div class="btn-group btn-group-sm" role="group" aria-label="Tool Navigation">
-                    <a href="index.html" class="btn btn-outline-primary d-flex align-items-center gap-1">
+                    <a href="index.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
                         <i class="fa-solid fa-puzzle-piece"></i> Sprite
                     </a>
-                    <a href="mapeditor.html" class="btn btn-outline-success d-flex align-items-center gap-1">
+                    <a href="mapeditor.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
                         <i class="fa-solid fa-map"></i> Map
                     </a>
                     <a href="animationeditor.html"
-                        class="btn btn-primary active text-light d-flex align-items-center gap-1">
+                        class="btn btn-primary active text-light d-flex align-items-center gap-1 text-nowrap">
                         <i class="fa-solid fa-film"></i> Animation
+                    </a>
+                    <a href="coloreditor.html" class="btn btn-outline-secondary d-flex align-items-center gap-1 text-nowrap">
+                        <i class="fa-solid fa-droplet"></i> Color
                     </a>
                 </div>
             </div>
 
             <!-- Right: Action Controls -->
-            <div class="d-flex align-items-center gap-2 ms-auto mt-2 mt-lg-0">
-                <div class="input-group input-group-sm" style="max-width: 260px">
+            <div class="d-flex flex-wrap align-items-center gap-2 ms-xl-auto">
+                <div class="input-group input-group-sm flex-nowrap" style="width: 240px;">
                     <button class="btn btn-outline-primary" onclick="saveAnimStateManual()" title="Save Animation">
                         <i class="fa-solid fa-floppy-disk"></i>
                     </button>
-                    <select id="savedAnimsSelect" class="form-select" onchange="loadSelectedAnimState(this.value)">
+                    <select id="savedAnimsSelect" class="form-select text-truncate" onchange="loadSelectedAnimState(this.value)">
                         <option value="" disabled selected>
                             -- load animation --
                         </option>
@@ -53,30 +57,31 @@
                     </button>
                 </div>
 
-                <div class="vr bg-secondary d-none d-lg-block mx-1"></div>
+                <div class="vr bg-secondary d-none d-xl-block mx-1"></div>
 
                 <div class="btn-group btn-group-sm" role="group">
-                    <button class="btn btn-outline-secondary" onclick="undo()" id="btnUndo" title="Undo (Ctrl+Z)"
+                    <button class="btn btn-outline-secondary text-nowrap" onclick="undo()" id="btnUndo" title="Undo (Ctrl+Z)"
                         disabled>
                         <i class="fa-solid fa-rotate-left"></i> Undo
                     </button>
-                    <button class="btn btn-outline-secondary" onclick="redo()" id="btnRedo" title="Redo (Ctrl+Y)"
+                    <button class="btn btn-outline-secondary text-nowrap" onclick="redo()" id="btnRedo" title="Redo (Ctrl+Y)"
                         disabled>
                         <i class="fa-solid fa-rotate-right"></i> Redo
                     </button>
                 </div>
 
-                <button class="btn btn-outline-danger" onclick="clearCurrentFrame()" title="Clear Frame">
+                <button class="btn btn-outline-danger btn-sm text-nowrap" onclick="clearCurrentFrame()" title="Clear Frame">
                     <i class="fa-solid fa-file-circle-plus me-1"></i> New
                 </button>
 
-                <button class="btn btn-outline-info" data-bs-toggle="modal" data-bs-target="#helpModal"
+                <button class="btn btn-outline-info btn-sm text-nowrap" data-bs-toggle="modal" data-bs-target="#helpModal"
                     title="Keyboard Shortcuts">
                     <i class="fa-solid fa-keyboard me-1"></i> Keys
                 </button>
             </div>
         </div>
     </nav>
+
 
     <!-- Main Container -->
     <div class="container-fluid px-4 mt-3">
