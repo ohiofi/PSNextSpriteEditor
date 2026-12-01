@@ -846,29 +846,69 @@ function renderColorSwatchesList() {
   if (!container) return;
   container.innerHTML = '';
 
+  const sortSelect = document.getElementById('colorSortSelect');
+  const mode = colorState.sortMode || (sortSelect ? sortSelect.value : 'name');
+  if (sortSelect && sortSelect.value !== mode) {
+    sortSelect.value = mode;
+  }
+
+  // Precompute HSL and sprite usage count for sorting
   const combinedColors = [
     ...colorState.paletteColors.map((item, idx) => ({ item, listType: 'palette', index: idx })),
     ...colorState.customColors.map((item, idx) => ({ item, listType: 'custom', index: idx }))
-  ].sort((a, b) => a.item.name.localeCompare(b.item.name, undefined, { sensitivity: 'base' }));
+  ].map(entry => {
+    const { r, g, b } = hexToRgb(entry.item.hex);
+    const hsl = rgbToHsl(r, g, b);
+    const usageCount = getSpritesUsingColor(entry.item.name).length;
+    return { ...entry, hsl, usageCount };
+  });
 
-  combinedColors.forEach(({ item, listType, index }) => {
-    container.appendChild(createSwatchRow(item, listType, index));
+  combinedColors.sort((a, b) => {
+    if (mode === 'hue') {
+      // Group achromatic grays/black/white together at the end, sorted dark -> light
+      const aNeutral = a.hsl.s < 8;
+      const bNeutral = b.hsl.s < 8;
+      if (aNeutral !== bNeutral) return aNeutral ? 1 : -1;
+      if (aNeutral && bNeutral) return a.hsl.l - b.hsl.l;
+      if (a.hsl.h !== b.hsl.h) return a.hsl.h - b.hsl.h;
+      return a.hsl.l - b.hsl.l;
+    }
+    if (mode === 'lightness') {
+      if (a.hsl.l !== b.hsl.l) return a.hsl.l - b.hsl.l;
+      return a.hsl.h - b.hsl.h;
+    }
+    if (mode === 'saturation') {
+      if (a.hsl.s !== b.hsl.s) return a.hsl.s - b.hsl.s;
+      return a.hsl.l - b.hsl.l;
+    }
+    if (mode === 'usage') {
+      if (b.usageCount !== a.usageCount) return b.usageCount - a.usageCount;
+    }
+    return a.item.name.localeCompare(b.item.name, undefined, { sensitivity: 'base' });
+  });
+
+  combinedColors.forEach(({ item, listType, index, usageCount }) => {
+    container.appendChild(createSwatchRow(item, listType, index, mode === 'usage' ? usageCount : null));
   });
 }
 
-function createSwatchRow(item, listType, index) {
+function createSwatchRow(item, listType, index, usageCount = null) {
   const row = document.createElement('div');
   row.className = 'd-flex align-items-center justify-content-between p-1 px-2 rounded border border-secondary bg-dark';
   row.style.cursor = 'pointer';
   row.title = `Click to edit ${item.name} (${item.hex})`;
   row.onclick = () => openEditSwatchModal(listType, index);
 
+  const rightMeta = usageCount !== null
+    ? `<span class="badge bg-secondary ms-1" style="font-size: 0.68rem;" title="Used in ${usageCount} sprite(s)">${usageCount}</span>`
+    : `<span class="small font-monospace text-secondary ms-1" style="font-size: 0.72rem;">${item.hex}</span>`;
+
   row.innerHTML = `
     <div class="d-flex align-items-center gap-2 overflow-hidden">
       <span class="rounded border border-light flex-shrink-0" style="width: 18px; height: 18px; background-color: ${item.hex};"></span>
       <span class="small font-monospace text-light text-truncate">${item.name}</span>
     </div>
-    <span class="small font-monospace text-secondary ms-1" style="font-size: 0.72rem;">${item.hex}</span>
+    ${rightMeta}
   `;
   return row;
 }
@@ -1158,9 +1198,19 @@ function handleCustomNameManualInput() {
 
 function addNewCustomColor() {
   const rawName = document.getElementById('newCustomColorName').value.trim().replace(/\s+/g, '-');
-  const hex = normalizeHex(document.getElementById('newCustomColorHex').value);
+  const hexInput = document.getElementById('newCustomColorHex');
+  const rawHex = hexInput.value.trim();
 
-  if (!rawName || !/^#[0-9a-fA-F]{6}$/.test(hex)) {
+  // Accept 3- or 6-digit hex codes with or without a leading '#'
+  if (!/^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawHex)) {
+    showColorToast('Enter a valid color name and hex value.');
+    return;
+  }
+
+  const hex = normalizeHex(rawHex);
+  hexInput.value = hex;
+
+  if (!rawName) {
     showColorToast('Enter a valid color name and hex value.');
     return;
   }
@@ -1326,7 +1376,7 @@ function renderRelatedColors(baseHex) {
   });
 }
 
-/* Modal: Render Sprite Color Slots (Continuous & Alphabetically Sorted Dropdown) */
+/* Modal: Render Sprite Color Slots (Unified Combobox + Up/Down & Drag-and-Drop Reordering) */
 function renderSpriteModalSlots() {
   const container = document.getElementById('spriteColorSlotsContainer');
   container.innerHTML = '';
@@ -1357,7 +1407,7 @@ function renderSpriteModalSlots() {
     row.className = 'd-flex align-items-center gap-1 p-2 bg-dark rounded border border-secondary';
     row.dataset.slotIndex = idx;
 
-    // 1. Drag Grip Handle (only initiates drag when grabbed so inputs/dropdowns aren't hijacked)
+    // 1. Drag Grip Handle
     const dragHandle = document.createElement('span');
     dragHandle.className = 'text-secondary px-1 d-flex align-items-center';
     dragHandle.style.cursor = 'grab';
@@ -1438,43 +1488,48 @@ function renderSpriteModalSlots() {
     badge.className = 'badge bg-secondary font-monospace mx-1';
     badge.innerText = symbolChar;
 
-    // 4. Swatch Dropdown Wrapper
-    const dropdown = document.createElement('div');
-    dropdown.className = 'dropdown flex-grow-1';
+    // 4. Unified Combobox (Swatch Addon + Single Text/Hex Input + Dropdown Trigger)
+    const comboGroup = document.createElement('div');
+    comboGroup.className = 'input-group input-group-sm flex-grow-1 position-relative';
 
-    const toggleBtn = document.createElement('button');
-    toggleBtn.type = 'button';
-    toggleBtn.className = 'btn btn-sm btn-outline-secondary dropdown-toggle w-100 d-flex align-items-center justify-content-between text-light font-monospace';
-    toggleBtn.setAttribute('data-bs-toggle', 'dropdown');
-    toggleBtn.setAttribute('aria-expanded', 'false');
+    const swatchAddon = document.createElement('span');
+    swatchAddon.className = 'input-group-text bg-dark border-secondary px-2';
 
-    const updateToggleVisual = (tok, hex) => {
-      const swatchBg = hex === 'transparent'
-        ? 'background-image: linear-gradient(45deg, #555 25%, transparent 25%), linear-gradient(-45deg, #555 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #555 75%), linear-gradient(-45deg, transparent 75%, #555 75%); background-size: 8px 8px;'
-        : `background-color: ${hex};`;
+    const swatchBox = document.createElement('span');
+    swatchBox.className = 'rounded border border-light flex-shrink-0';
+    swatchBox.style.width = '16px';
+    swatchBox.style.height = '16px';
+    swatchAddon.appendChild(swatchBox);
 
-      toggleBtn.innerHTML = `
-        <span class="d-flex align-items-center gap-2 text-truncate">
-          <span class="rounded border border-light flex-shrink-0" style="width: 16px; height: 16px; ${swatchBg}"></span>
-          <span class="text-truncate">${tok || '-- custom hex --'}</span>
-        </span>
-      `;
+    const updateSwatchVisual = (hex) => {
+      if (hex === 'transparent') {
+        swatchBox.style.backgroundColor = 'transparent';
+        swatchBox.style.backgroundImage = 'linear-gradient(45deg, #555 25%, transparent 25%), linear-gradient(-45deg, #555 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #555 75%), linear-gradient(-45deg, transparent 75%, #555 75%)';
+        swatchBox.style.backgroundSize = '8px 8px';
+      } else {
+        swatchBox.style.backgroundImage = 'none';
+        swatchBox.style.backgroundColor = hex;
+      }
     };
+    updateSwatchVisual(resolvedHex);
 
-    updateToggleVisual(token, resolvedHex);
-
-    // Dropdown Menu with Swatches (Single Continuous Sorted List)
-    const menu = document.createElement('ul');
-    menu.className = 'dropdown-menu dropdown-menu-dark shadow p-1 w-100';
-    menu.style.maxHeight = '220px';
-    menu.style.overflowY = 'auto';
-
-    // Direct text / hex input
     const textInput = document.createElement('input');
     textInput.type = 'text';
-    textInput.className = 'form-control form-control-sm font-monospace';
-    textInput.style.maxWidth = '105px';
+    textInput.className = 'form-control font-monospace text-light bg-dark border-secondary';
+    textInput.placeholder = 'color name or #hex';
     textInput.value = token;
+
+    const dropdownBtn = document.createElement('button');
+    dropdownBtn.type = 'button';
+    dropdownBtn.className = 'btn btn-outline-secondary dropdown-toggle dropdown-toggle-split px-2';
+    dropdownBtn.setAttribute('data-bs-toggle', 'dropdown');
+    dropdownBtn.setAttribute('aria-expanded', 'false');
+    dropdownBtn.title = 'Choose from Palette / Custom Colors';
+
+    const menu = document.createElement('ul');
+    menu.className = 'dropdown-menu dropdown-menu-dark dropdown-menu-end shadow p-1 w-100';
+    menu.style.maxHeight = '220px';
+    menu.style.overflowY = 'auto';
 
     allColorOptions.forEach(opt => {
       const li = document.createElement('li');
@@ -1497,7 +1552,7 @@ function renderSpriteModalSlots() {
       itemBtn.onclick = () => {
         tempSpriteColorTokens[idx] = opt.name;
         textInput.value = opt.name;
-        updateToggleVisual(opt.name, opt.hex);
+        updateSwatchVisual(opt.hex);
         menu.querySelectorAll('.dropdown-item').forEach(el => el.classList.remove('active'));
         itemBtn.classList.add('active');
         updateSpriteModalPreview();
@@ -1511,17 +1566,27 @@ function renderSpriteModalSlots() {
       const val = textInput.value.trim();
       tempSpriteColorTokens[idx] = val;
       const hex = resolveColorTokenToHex(val);
-      updateToggleVisual(val, hex);
+      updateSwatchVisual(hex);
+
+      // Sync active highlight in dropdown menu
+      const valLower = val.toLowerCase();
+      menu.querySelectorAll('.dropdown-item').forEach(el => {
+        const nameSpan = el.querySelector('span span:last-child');
+        el.classList.toggle('active', nameSpan && nameSpan.innerText.toLowerCase() === valLower);
+      });
+
       updateSpriteModalPreview();
     };
 
-    dropdown.appendChild(toggleBtn);
-    dropdown.appendChild(menu);
+    comboGroup.appendChild(swatchAddon);
+    comboGroup.appendChild(textInput);
+    comboGroup.appendChild(dropdownBtn);
+    comboGroup.appendChild(menu);
 
     // 5. Delete Slot Button
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
-    delBtn.className = 'btn btn-outline-danger btn-sm px-2';
+    delBtn.className = 'btn btn-outline-danger btn-sm px-2 ms-1';
     delBtn.innerHTML = '<i class="fa-solid fa-xmark"></i>';
     delBtn.title = 'Remove Color Slot';
     delBtn.onclick = () => {
@@ -1534,8 +1599,7 @@ function renderSpriteModalSlots() {
     row.appendChild(dragHandle);
     row.appendChild(moveGroup);
     row.appendChild(badge);
-    row.appendChild(dropdown);
-    row.appendChild(textInput);
+    row.appendChild(comboGroup);
     row.appendChild(delBtn);
     container.appendChild(row);
   });
@@ -1647,6 +1711,11 @@ function selectPreviewLevel(idxStr) {
     colorState.selectedLevelIndex = idx;
     autoFitColorMapZoom();
   }
+}
+
+function setColorSortMode(mode) {
+  colorState.sortMode = mode || 'name';
+  renderColorSwatchesList();
 }
 
 function renderColorMapCanvas() {
