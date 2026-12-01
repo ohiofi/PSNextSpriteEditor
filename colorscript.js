@@ -390,6 +390,8 @@ let editingSpriteName = null;
 let tempSpriteColorTokens = [];
 let colorMapCanvas, colorMapCtx;
 let selectedRelatedHex = null;
+let draggedSpriteSlotIdx = null;
+let customColorNameUserSupplied = false;
 
 /* Initialize Application */
 window.addEventListener('DOMContentLoaded', () => {
@@ -844,22 +846,13 @@ function renderColorSwatchesList() {
   if (!container) return;
   container.innerHTML = '';
 
-  const addSectionHeader = (label) => {
-    const hdr = document.createElement('div');
-    hdr.className = 'small fw-bold text-info text-uppercase mt-2 mb-1 px-1';
-    hdr.style.fontSize = '0.7rem';
-    hdr.innerText = label;
-    container.appendChild(hdr);
-  };
+  const combinedColors = [
+    ...colorState.paletteColors.map((item, idx) => ({ item, listType: 'palette', index: idx })),
+    ...colorState.customColors.map((item, idx) => ({ item, listType: 'custom', index: idx }))
+  ].sort((a, b) => a.item.name.localeCompare(b.item.name, undefined, { sensitivity: 'base' }));
 
-  addSectionHeader(`Palette (${colorState.paletteBaseName})`);
-  colorState.paletteColors.forEach((item, idx) => {
-    container.appendChild(createSwatchRow(item, 'palette', idx));
-  });
-
-  addSectionHeader('Custom Colors');
-  colorState.customColors.forEach((item, idx) => {
-    container.appendChild(createSwatchRow(item, 'custom', idx));
+  combinedColors.forEach(({ item, listType, index }) => {
+    container.appendChild(createSwatchRow(item, listType, index));
   });
 }
 
@@ -1134,11 +1127,33 @@ function applySwatchEdit() {
 
 /* Add New Custom Color */
 function openAddCustomColorModal() {
-  document.getElementById('newCustomColorName').value = '';
+  customColorNameUserSupplied = false;
+  const nameInput = document.getElementById('newCustomColorName');
+  const noteEl = document.getElementById('newCustomColorSuggestionNote');
+
+  nameInput.value = '';
   document.getElementById('newCustomColorHex').value = '#ffd700';
   document.getElementById('newCustomColorPicker').value = '#ffd700';
+
+  if (noteEl) {
+    noteEl.innerText = '';
+    noteEl.classList.add('d-none');
+  }
+
+  suggestMaterializeName('#ffd700');
+
   const modal = new bootstrap.Modal(document.getElementById('addCustomColorModal'));
   modal.show();
+}
+
+function handleCustomNameManualInput() {
+  const nameInput = document.getElementById('newCustomColorName');
+  const hexInput = document.getElementById('newCustomColorHex');
+  if (!nameInput || !hexInput) return;
+
+  // Mark as user-supplied if non-empty; reset if cleared back to empty
+  customColorNameUserSupplied = nameInput.value.trim().length > 0;
+  suggestMaterializeName(hexInput.value);
 }
 
 function addNewCustomColor() {
@@ -1311,29 +1326,119 @@ function renderRelatedColors(baseHex) {
   });
 }
 
+/* Modal: Render Sprite Color Slots (Continuous & Alphabetically Sorted Dropdown) */
 function renderSpriteModalSlots() {
   const container = document.getElementById('spriteColorSlotsContainer');
   container.innerHTML = '';
 
+  const sortedNamedColors = [
+    ...colorState.paletteColors.map(c => ({ name: c.name, hex: c.hex })),
+    ...colorState.customColors.map(c => ({ name: c.name, hex: c.hex }))
+  ].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
   const allColorOptions = [
-    ...colorState.paletteColors.map(c => ({ name: c.name, hex: c.hex, group: 'Palette' })),
-    ...colorState.customColors.map(c => ({ name: c.name, hex: c.hex, group: 'Custom' })),
-    { name: 'transparent', hex: 'transparent', group: 'Special' }
+    ...sortedNamedColors,
+    { name: 'transparent', hex: 'transparent' }
   ];
+
+  const moveSlot = (fromIdx, toIdx) => {
+    if (toIdx < 0 || toIdx >= tempSpriteColorTokens.length || fromIdx === toIdx) return;
+    const [moved] = tempSpriteColorTokens.splice(fromIdx, 1);
+    tempSpriteColorTokens.splice(toIdx, 0, moved);
+    renderSpriteModalSlots();
+    updateSpriteModalPreview();
+  };
 
   tempSpriteColorTokens.forEach((token, idx) => {
     const resolvedHex = resolveColorTokenToHex(token);
     const symbolChar = SYMBOL_MAP[idx] || idx;
 
     const row = document.createElement('div');
-    row.className = 'd-flex align-items-center gap-2 p-2 bg-dark rounded border border-secondary';
+    row.className = 'd-flex align-items-center gap-1 p-2 bg-dark rounded border border-secondary';
+    row.dataset.slotIndex = idx;
 
-    // Slot Symbol Badge (0, 1, 2...)
+    // 1. Drag Grip Handle (only initiates drag when grabbed so inputs/dropdowns aren't hijacked)
+    const dragHandle = document.createElement('span');
+    dragHandle.className = 'text-secondary px-1 d-flex align-items-center';
+    dragHandle.style.cursor = 'grab';
+    dragHandle.title = 'Drag to reorder';
+    dragHandle.innerHTML = '<i class="fa-solid fa-grip-vertical"></i>';
+
+    dragHandle.addEventListener('mousedown', () => {
+      row.draggable = true;
+    });
+    dragHandle.addEventListener('mouseup', () => {
+      row.draggable = false;
+    });
+
+    row.addEventListener('dragstart', (e) => {
+      draggedSpriteSlotIdx = idx;
+      row.classList.add('opacity-50', 'border-primary');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(idx));
+    });
+
+    row.addEventListener('dragend', () => {
+      row.draggable = false;
+      draggedSpriteSlotIdx = null;
+      container.querySelectorAll('[data-slot-index]').forEach(el => {
+        el.classList.remove('opacity-50', 'border-primary', 'border-info');
+      });
+    });
+
+    row.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (draggedSpriteSlotIdx === null || draggedSpriteSlotIdx === idx) return;
+      e.dataTransfer.dropEffect = 'move';
+      row.classList.add('border-info');
+    });
+
+    row.addEventListener('dragleave', () => {
+      row.classList.remove('border-info');
+    });
+
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      row.classList.remove('border-info');
+      if (draggedSpriteSlotIdx !== null && draggedSpriteSlotIdx !== idx) {
+        moveSlot(draggedSpriteSlotIdx, idx);
+      }
+    });
+
+    // 2. Move Up / Move Down Compact Button Group
+    const moveGroup = document.createElement('div');
+    moveGroup.className = 'btn-group-vertical btn-group-sm flex-shrink-0';
+    moveGroup.setAttribute('role', 'group');
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'btn btn-outline-secondary py-0 px-1';
+    upBtn.style.fontSize = '0.6rem';
+    upBtn.style.lineHeight = '1.1';
+    upBtn.innerHTML = '<i class="fa-solid fa-chevron-up"></i>';
+    upBtn.title = 'Move Up';
+    upBtn.disabled = idx === 0;
+    upBtn.onclick = () => moveSlot(idx, idx - 1);
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'btn btn-outline-secondary py-0 px-1';
+    downBtn.style.fontSize = '0.6rem';
+    downBtn.style.lineHeight = '1.1';
+    downBtn.innerHTML = '<i class="fa-solid fa-chevron-down"></i>';
+    downBtn.title = 'Move Down';
+    downBtn.disabled = idx === tempSpriteColorTokens.length - 1;
+    downBtn.onclick = () => moveSlot(idx, idx + 1);
+
+    moveGroup.appendChild(upBtn);
+    moveGroup.appendChild(downBtn);
+
+    // 3. Slot Symbol Badge (0, 1, 2...)
     const badge = document.createElement('span');
-    badge.className = 'badge bg-secondary font-monospace';
+    badge.className = 'badge bg-secondary font-monospace mx-1';
     badge.innerText = symbolChar;
 
-    // Swatch Dropdown Wrapper
+    // 4. Swatch Dropdown Wrapper
     const dropdown = document.createElement('div');
     dropdown.className = 'dropdown flex-grow-1';
 
@@ -1358,28 +1463,20 @@ function renderSpriteModalSlots() {
 
     updateToggleVisual(token, resolvedHex);
 
-    // Dropdown Menu with Swatches
+    // Dropdown Menu with Swatches (Single Continuous Sorted List)
     const menu = document.createElement('ul');
     menu.className = 'dropdown-menu dropdown-menu-dark shadow p-1 w-100';
     menu.style.maxHeight = '220px';
     menu.style.overflowY = 'auto';
 
-    // Direct text / hex input (created early so dropdown click can sync it)
+    // Direct text / hex input
     const textInput = document.createElement('input');
     textInput.type = 'text';
     textInput.className = 'form-control form-control-sm font-monospace';
-    textInput.style.maxWidth = '110px';
+    textInput.style.maxWidth = '105px';
     textInput.value = token;
 
-    let lastGroup = '';
     allColorOptions.forEach(opt => {
-      if (opt.group !== lastGroup) {
-        lastGroup = opt.group;
-        const header = document.createElement('li');
-        header.innerHTML = `<h6 class="dropdown-header py-1 px-2 text-info" style="font-size: 0.7rem;">${opt.group}</h6>`;
-        menu.appendChild(header);
-      }
-
       const li = document.createElement('li');
       const itemBtn = document.createElement('button');
       itemBtn.type = 'button';
@@ -1421,6 +1518,7 @@ function renderSpriteModalSlots() {
     dropdown.appendChild(toggleBtn);
     dropdown.appendChild(menu);
 
+    // 5. Delete Slot Button
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'btn btn-outline-danger btn-sm px-2';
@@ -1433,6 +1531,8 @@ function renderSpriteModalSlots() {
       updateSpriteModalPreview();
     };
 
+    row.appendChild(dragHandle);
+    row.appendChild(moveGroup);
     row.appendChild(badge);
     row.appendChild(dropdown);
     row.appendChild(textInput);
@@ -2117,10 +2217,30 @@ function skipHexColorNaming() {
 
 function suggestMaterializeName(hexVal) {
   const nameInput = document.getElementById('newCustomColorName');
+  const noteEl = document.getElementById('newCustomColorSuggestionNote');
   if (!nameInput) return;
+
   const suggestion = getNearestMaterializeName(hexVal);
-  if (suggestion) {
+  if (!suggestion) return;
+
+  if (!customColorNameUserSupplied && !nameInput.value.trim()) {
     nameInput.value = suggestion;
+    if (noteEl) {
+      noteEl.innerText = '';
+      noteEl.classList.add('d-none');
+    }
+  } else if (customColorNameUserSupplied) {
+    if (noteEl) {
+      noteEl.innerText = `Suggested name ${suggestion}`;
+      noteEl.classList.remove('d-none');
+    }
+  } else {
+    // Field was auto-filled previously and not manually edited; keep updating the auto-fill
+    nameInput.value = suggestion;
+    if (noteEl) {
+      noteEl.innerText = '';
+      noteEl.classList.add('d-none');
+    }
   }
 }
 
