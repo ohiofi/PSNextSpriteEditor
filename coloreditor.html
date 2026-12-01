@@ -164,22 +164,25 @@
                 <!-- LEFT COLUMN: Vertical List of Color Swatches -->
                 <div class="col-lg-2 col-md-4">
                     <div class="card mb-3">
-                        <div
-                            class="card-header d-flex justify-content-between align-items-center"
-                        >
-                            <span
-                                ><i
-                                    class="fa-solid fa-palette text-primary me-2"
-                                ></i
-                                >Colors</span
-                            >
-                            <button
-                                class="btn btn-outline-primary btn-sm py-0 px-2"
-                                onclick="openAddCustomColorModal()"
-                                title="Add Custom Color"
-                            >
-                                <i class="fa-solid fa-plus"></i>
-                            </button>
+                        <div class="card-header d-flex flex-wrap justify-content-between align-items-center py-2 gap-2">
+                            <span class="fw-semibold text-nowrap">
+                                <i class="fa-solid fa-swatchbook text-primary me-1"></i>Colors
+                            </span>
+                            <div class="d-flex align-items-center gap-1 flex-grow-1 flex-xxl-grow-0 justify-content-end" style="min-width: 0;">
+                                <select id="colorSortSelect" class="form-select form-select-sm py-0 px-2 text-truncate"
+                                style="min-width: 85px; max-width: 120px; font-size: 0.78rem;"
+                                onchange="setColorSortMode(this.value)" title="Sort Colors">
+                                <option value="name" selected>Name (A–Z)</option>
+                                <option value="hue">Hue</option>
+                                <option value="lightness">Brightness</option>
+                                <option value="saturation">Saturation</option>
+                                <option value="usage">Usage</option>
+                                </select>
+                                <button class="btn btn-outline-primary btn-sm fw-semibold text-nowrap px-2 flex-shrink-0"
+                                onclick="openAddCustomColorModal()" title="Add Custom Color">
+                                <i class="fa-solid fa-plus"></i><span class="d-none d-sm-inline d-md-none d-xl-inline ms-1">Add</span>
+                                </button>
+                            </div>
                         </div>
                         <div
                             class="card-body p-2"
@@ -933,7 +936,7 @@
               style="max-width: 50px;" value="#ffd700"
               oninput="document.getElementById('newCustomColorHex').value = this.value; suggestMaterializeName(this.value);">
             <input type="text" id="newCustomColorHex" class="form-control font-monospace" value="#ffd700"
-              oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value.trim())) document.getElementById('newCustomColorPicker').value = this.value.trim(); suggestMaterializeName(this.value);">
+  oninput="const clean = this.value.trim().replace(/^#/, ''); if (/^([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(clean)) { const norm = normalizeHex(clean); document.getElementById('newCustomColorPicker').value = norm; suggestMaterializeName(norm); }">
           </div>
         </div>
 
