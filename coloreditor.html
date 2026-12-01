@@ -912,93 +912,41 @@
         </div>
 
         <!-- MODAL 3: Add Custom Color -->
-        <div
-            class="modal fade"
-            id="addCustomColorModal"
-            tabindex="-1"
-            aria-hidden="true"
-        >
-            <div class="modal-dialog modal-sm modal-dialog-centered">
-                <div class="modal-content card">
-                    <div class="modal-header card-header">
-                        <h5 class="modal-title">
-                            <i class="fa-solid fa-plus text-primary me-2"></i
-                            >Add Custom Color
-                        </h5>
-                        <button
-                            type="button"
-                            class="btn-close btn-close-white"
-                            data-bs-dismiss="modal"
-                            aria-label="Close"
-                        ></button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="mb-2">
-                            <label
-                                for="newCustomColorName"
-                                class="form-label small text-secondary mb-1"
-                                >Color Name</label
-                            >
-                            <input
-                                type="text"
-                                id="newCustomColorName"
-                                class="form-control form-control-sm font-monospace"
-                                placeholder="e.g. gold-trim"
-                            />
-                        </div>
-                        <div class="mb-2">
-                            <label
-                                for="newCustomColorHex"
-                                class="form-label small text-secondary mb-1"
-                                >Hex Value</label
-                            >
-                            <div class="input-group input-group-sm">
-                                <input
-                                    type="color"
-                                    id="newCustomColorPicker"
-                                    class="form-control form-control-color"
-                                    value="#ffd700"
-                                    oninput="
-                                        document.getElementById(
-                                            'newCustomColorHex',
-                                        ).value = this.value;
-                                        suggestMaterializeName(this.value);
-                                    "
-                                />
-                                <input
-                                    type="text"
-                                    id="newCustomColorHex"
-                                    class="form-control font-monospace"
-                                    value="#ffd700"
-                                    oninput="
-                                        document.getElementById(
-                                            'newCustomColorPicker',
-                                        ).value = this.value;
-                                        suggestMaterializeName(this.value);
-                                    "
-                                />
-                            </div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button
-                            type="button"
-                            class="btn btn-secondary btn-sm"
-                            data-bs-dismiss="modal"
-                        >
-                            Cancel
-                        </button>
-                        <button
-                            type="button"
-                            class="btn btn-primary btn-sm"
-                            onclick="addNewCustomColor()"
-                        >
-                            Add Color
-                        </button>
-                    </div>
-                </div>
-            </div>
+<div class="modal fade" id="addCustomColorModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content card">
+      <div class="modal-header card-header">
+        <h5 class="modal-title"><i class="fa-solid fa-plus text-primary me-2"></i>Add Custom Color</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label for="newCustomColorName" class="form-label small fw-bold text-secondary mb-1">Color Name</label>
+          <input type="text" id="newCustomColorName" class="form-control form-control-sm font-monospace"
+            placeholder="e.g. ocean-blue" oninput="handleCustomNameManualInput()">
         </div>
+
+        <div class="mb-2">
+          <label for="newCustomColorHex" class="form-label small fw-bold text-secondary mb-1">Color Value (Hex)</label>
+          <div class="input-group input-group-sm">
+            <input type="color" id="newCustomColorPicker" class="form-control form-control-color"
+              style="max-width: 50px;" value="#ffd700"
+              oninput="document.getElementById('newCustomColorHex').value = this.value; suggestMaterializeName(this.value);">
+            <input type="text" id="newCustomColorHex" class="form-control font-monospace" value="#ffd700"
+              oninput="if(/^#[0-9a-fA-F]{6}$/.test(this.value.trim())) document.getElementById('newCustomColorPicker').value = this.value.trim(); suggestMaterializeName(this.value);">
+          </div>
+        </div>
+
+        <!-- Suggested Name Footnote (shown when user has supplied a custom name) -->
+        <div id="newCustomColorSuggestionNote" class="form-text text-info d-none mt-2" style="font-size: 0.78rem;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="addNewCustomColor()">Add Color</button>
+      </div>
+    </div>
+  </div>
+</div>
 
         <!-- MODAL 4: Edit Sprite Colors -->
         <div
